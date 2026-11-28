@@ -1,0 +1,25 @@
+name: bandwidth-rsyslog
+
+x-collector: &collector
+  image: rsyslog/rsyslog-minimal@sha256:1b2cd946cc590e38ffa189f6a01e38d49029dff92aabd8cb09968ef4a1063d1b
+  user: "${RSYSLOG_UID:-1000}:${RSYSLOG_GID:-1000}"
+  entrypoint: ["rsyslogd"]
+  command: ["-n", "-iNONE", "-f", "/collector.conf"]
+
+services:
+  accounting:
+    <<: *collector
+    ports:
+      - "127.0.0.1:5514:5514/tcp"
+    volumes:
+      - ./accounting.conf:/collector.conf:ro
+      - ../../data/rsyslog:/spool
+
+  ise-capture:
+    <<: *collector
+    profiles: [capture]
+    ports:
+      - "${ISE_SYSLOG_BIND:-127.0.0.1}:5515:5515/tcp"
+    volumes:
+      - ./ise-capture.conf:/collector.conf:ro
+      - ../../data/rsyslog:/spool

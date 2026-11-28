@@ -2,6 +2,8 @@
 
 import hashlib
 import json
+import logging
+import os
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Protocol
@@ -15,6 +17,8 @@ from bandwidth.defaults import discover
 from bandwidth.engine import effective_assignment, ensure_period, evaluate, lock_user, quota_window
 from bandwidth.models import AccountingRecord, Checkpoint, Inbox, Period, PolicyVersion, User
 from bandwidth.schemas import Measurement, PolicySpec
+
+log = logging.getLogger(__name__)
 
 
 class AccountingSource(Protocol):
@@ -67,7 +71,7 @@ class JSONLAccounting:
         # Cursor and ingestion commit together. Refuse silent rotation/truncation;
         # an exporter should retain this file or an operator must reset the cursor.
         with self.path.open("rb") as stream:
-            stat = self.path.stat()
+            stat = os.fstat(stream.fileno())
             identity = f"{stat.st_dev}:{stat.st_ino}"
             if cursor and (cursor.get("identity") != identity or stat.st_size < cursor.get("offset", 0)):
                 raise ValueError(
@@ -75,6 +79,7 @@ class JSONLAccounting:
                 )
             stream.seek(cursor.get("offset", 0))
             records = []
+            rejected = cursor.get("rejected_lines", 0)
             for _ in range(limit):
                 position = stream.tell()
                 line = stream.readline(65537)
@@ -83,9 +88,45 @@ class JSONLAccounting:
                 if not line or not line.endswith(b"\n"):
                     stream.seek(position)
                     break
-                raw = json.loads(line)
-                records.append(radius_measurement(raw) if self.radius else Measurement.model_validate(raw))
-            return records, {"identity": identity, "offset": stream.tell()}
+                record = self.parse_line(line)
+                if record is None:
+                    rejected += 1
+                    log.warning("Rejected rsyslog accounting envelope at byte %d", position)
+                else:
+                    records.append(record)
+            checkpoint = {"identity": identity, "offset": stream.tell()}
+            if rejected:
+                checkpoint["rejected_lines"] = rejected
+            return records, checkpoint
+
+    def parse_line(self, line):
+        raw = json.loads(line)
+        return radius_measurement(raw) if self.radius else Measurement.model_validate(raw)
+
+
+class RsyslogAccounting(JSONLAccounting):
+    def __init__(self, path):
+        super().__init__(path)
+        self.name = "rsyslog-radius-jsonl"
+
+    def parse_line(self, line) -> Measurement | None:
+        # The collector JSON-escapes the syslog message so each delivery occupies one line.
+        # Keep the original envelope on disk and skip invalid deliveries without logging identities.
+        try:
+            raw = json.loads(json.loads(line)["message"])
+            if raw["Acct-Status-Type"] not in ("Start", "Interim-Update", "Stop"):
+                return None
+            if type(raw["Event-Timestamp"]) is not int:
+                return None
+            for direction in ("Input", "Output"):
+                for counter in ("Octets", "Gigawords"):
+                    value = raw.get(f"Acct-{direction}-{counter}", 0)
+                    if type(value) is not int or not 0 <= value < 2**32:
+                        return None
+            record = radius_measurement(raw)
+            return record if record.observed_at <= utcnow() else None
+        except (KeyError, TypeError, ValueError, OverflowError, OSError, RecursionError):
+            return None
 
 
 def source_adapter():
@@ -94,7 +135,9 @@ def source_adapter():
         return MockAccounting()
     if config.accounting_source in ("jsonl", "radius-jsonl") and config.accounting_file:
         return JSONLAccounting(config.accounting_file, config.accounting_source == "radius-jsonl")
-    raise ValueError("Configure ACCOUNTING_SOURCE=mock, jsonl, or radius-jsonl and ACCOUNTING_FILE")
+    if config.accounting_source == "rsyslog-radius-jsonl" and config.accounting_file:
+        return RsyslogAccounting(config.accounting_file)
+    raise ValueError("Configure ACCOUNTING_SOURCE=mock, jsonl, radius-jsonl, or rsyslog-radius-jsonl and ACCOUNTING_FILE")
 
 
 def difference(current, previous):

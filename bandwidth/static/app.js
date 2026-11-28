@@ -1156,10 +1156,11 @@ function updateClock() {
     const checkpoint = snapshot.status.checkpoints.find(
       (c) => c.source === snapshot.status.accounting_source,
     );
+    const rejected = checkpoint?.rejected_lines;
     setText(
       '#checkpoint',
       checkpoint
-        ? `Last ingestion · ${date(checkpoint.updated_at)}`
+        ? `Last ingestion · ${date(checkpoint.updated_at)}${rejected ? ` · ${num(rejected)} rejected lines` : ''}`
         : 'No checkpoint yet · start the background worker',
     );
   }

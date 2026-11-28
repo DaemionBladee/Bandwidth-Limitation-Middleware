@@ -36,6 +36,10 @@ Open [the dashboard](http://127.0.0.1:8000/) and sign in as `admin`. The [health
 2. Open **Overview → Accounting input → Submit mock usage**. Submit 50 GB of combined upload and download for the demo subscriber.
 3. Check that **Subscribers** shows the requested **LIMITED** profile and **MOCK · confirmed** after the worker processes the record.
 
+## Cisco ISE and rsyslog
+
+The [CachyOS pilot guide](docs/cachyos-rsyslog-ise.md) covers the TCP collectors, a local accounting smoke test, native ISE log capture, and live ISE preflight.
+
 ## Daily development
 
 | Command | Use |

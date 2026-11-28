@@ -80,6 +80,8 @@ class Contract(BaseModel):
             )
         if self.reauthorization_required and not self.reauthorize:
             raise ValueError("This deployment requires a reauthorization operation")
+        if "{" in self.version_path or "}" in self.version_path:
+            raise ValueError("The ISE version path must be static")
         paths = [self.version_path, self.update.path, self.confirmation_path]
         if self.reauthorize:
             paths.append(self.reauthorize.path)
@@ -97,6 +99,8 @@ class Contract(BaseModel):
         mappings = {(p.mode, p.download_kbps, p.upload_kbps) for p in self.profiles}
         if len(mappings) != len(self.profiles):
             raise ValueError("Duplicate speed/profile mapping")
+        if {profile.mode for profile in self.profiles} != {"NORMAL", "LIMITED"}:
+            raise ValueError("The ISE contract must map both NORMAL and LIMITED profiles")
         return self
 
 
@@ -143,6 +147,54 @@ class LiveISE:
             raise ISEError("Invalid ISE contract or trusted CA configuration") from exc
         self.transport = transport
 
+    def client(self):
+        return httpx.Client(
+            base_url=self.config.ise_base_url,
+            auth=(self.config.ise_username, self.config.ise_password),
+            verify=self.tls,
+            timeout=self.config.ise_timeout_seconds,
+            follow_redirects=False,
+            transport=self.transport,
+        )
+
+    def check_version(self, client):
+        response = client.get(self.contract.version_path)
+        response.raise_for_status()
+        if str(field(response.json(), self.contract.version_field)) != self.contract.version:
+            raise ISEError("ISE version differs from the reviewed deployment contract")
+
+    def session_profile(self, client, username):
+        contract = self.contract
+        path = contract.confirmation_path.format(username=quote(username, safe=""))
+        response = client.get(path)
+        response.raise_for_status()
+        data = response.json()
+        active = field(data, contract.confirmation_active_field)
+        if type(active) is not bool:
+            raise ISEError("ISE active-session readback must provide a boolean active status")
+        if not active:
+            return None
+        if field(data, contract.confirmation_username_field) != username:
+            raise ISEError("ISE active-session readback returned a different identity")
+        session = field(data, contract.confirmation_session_field)
+        profile = field(data, contract.confirmation_profile_field)
+        if not isinstance(session, str) or not session.strip() or not isinstance(profile, str) or not profile.strip():
+            raise ISEError("ISE active-session readback requires a session ID and profile name")
+        return profile
+
+    def preflight(self, username):
+        """Verify version and an active pilot session using only GET requests."""
+        try:
+            with self.client() as client:
+                self.check_version(client)
+                profile = self.session_profile(client, username)
+        except (httpx.HTTPError, KeyError, ValueError, TypeError) as exc:
+            raise ISEError(f"ISE preflight request or readback failed ({type(exc).__name__})") from exc
+        if not profile:
+            raise ISEError("ISE preflight requires an active session with an ID and a profile")
+        if profile not in {mapping.profile for mapping in self.contract.profiles}:
+            raise ISEError("The active ISE profile does not occur in the deployment contract")
+
     def reconcile(self, db, user, desired):
         contract = self.contract
         profile = next(
@@ -159,45 +211,22 @@ class LiveISE:
         bindings = {"username": user.username, "profile": profile, **desired}
         path_bindings = {"username": quote(user.username, safe="")}
         try:
-            with httpx.Client(
-                base_url=self.config.ise_base_url,
-                auth=(self.config.ise_username, self.config.ise_password),
-                verify=self.tls,
-                timeout=self.config.ise_timeout_seconds,
-                follow_redirects=False,
-                transport=self.transport,
-            ) as client:
-                version = client.get(contract.version_path)
-                version.raise_for_status()
-                if str(field(version.json(), contract.version_field)) != contract.version:
-                    raise ISEError("ISE version differs from the reviewed deployment contract")
-
-                def confirmed():
-                    response = client.get(contract.confirmation_path.format_map(path_bindings))
-                    response.raise_for_status()
-                    data = response.json()
-                    return (
-                        field(data, contract.confirmation_username_field) == user.username
-                        and field(data, contract.confirmation_profile_field) == profile
-                        and bool(field(data, contract.confirmation_session_field))
-                        and field(data, contract.confirmation_active_field) is True
-                    )
-
-                if confirmed():
+            operations = [
+                (op, op.path.format_map(path_bindings), render(op.payload, bindings))
+                for op in (contract.update, contract.reauthorize)
+                if op is not None
+            ]
+            with self.client() as client:
+                self.check_version(client)
+                if self.session_profile(client, user.username) == profile:
                     return True
-                for operation in [contract.update, contract.reauthorize]:
-                    if operation is None:
-                        continue
-                    response = client.request(
-                        operation.method,
-                        operation.path.format_map(path_bindings),
-                        json=render(operation.payload, bindings),
-                    )
+                for operation, path, payload in operations:
+                    response = client.request(operation.method, path, json=payload)
                     if response.status_code not in operation.success_codes:
                         raise ISEError(f"ISE {operation.method} rejected with HTTP {response.status_code}")
                 # Success means an active session reports the expected profile. A 202
                 # response alone leaves enforcement pending and triggers a bounded retry.
-                return confirmed()
+                return self.session_profile(client, user.username) == profile
         except ISEError:
             raise
         except (httpx.HTTPError, KeyError, ValueError, TypeError) as exc:
