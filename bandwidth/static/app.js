@@ -1157,10 +1157,11 @@ function updateClock() {
       (c) => c.source === snapshot.status.accounting_source,
     );
     const rejected = checkpoint?.rejected_lines;
+    const dropped = checkpoint?.dropped_messages;
     setText(
       '#checkpoint',
       checkpoint
-        ? `Last ingestion · ${date(checkpoint.updated_at)}${rejected ? ` · ${num(rejected)} rejected lines` : ''}`
+        ? `Last ingestion · ${date(checkpoint.updated_at)}${rejected ? ` · ${num(rejected)} rejected lines` : ''}${dropped ? ` · ${num(dropped)} incomplete messages dropped` : ''}`
         : 'No checkpoint yet · start the background worker',
     );
   }
@@ -1412,7 +1413,7 @@ function renderHistory() {
     content.innerHTML =
       detailTab === 'enforcement'
         ? '<h3>Enforcement attempts</h3><p class="history-note">Requested and confirmed modes remain separate. Mock responses are simulations.</p><div id="attempt-list"></div><div class="list-pagination" data-pagination="attempts"></div>'
-        : '<h3>Usage resets</h3><div id="reset-list"></div><div class="list-pagination" data-pagination="resets"></div><h3>Retained quota periods</h3><p class="history-note">Earlier allowances are preserved. Policy edits can retain overlapping views; these rows are not additive.</p><div id="period-list"></div><div class="list-pagination" data-pagination="periods"></div>';
+        : '<section id="last-ise-session" hidden></section><h3>Usage resets</h3><div id="reset-list"></div><div class="list-pagination" data-pagination="resets"></div><h3>Retained quota periods</h3><p class="history-note">Earlier allowances are preserved. Policy edits can retain overlapping views; these rows are not additive.</p><div id="period-list"></div><div class="list-pagination" data-pagination="periods"></div>';
   }
   if (detailTab === 'enforcement') {
     patchList(
@@ -1430,6 +1431,19 @@ function renderHistory() {
       $('#attempt-list').innerHTML = '<p class="history-note">No enforcement attempts yet.</p>';
     renderPager('attempts');
   } else {
+    const session = data.last_ise_session;
+    const report = $('#last-ise-session');
+    report.hidden = !session;
+    if (session) {
+      report.innerHTML = `
+        <h3>Last Cisco ISE accounting report</h3>
+        <p class="history-note">${esc(session.status)} · ${date(session.observed_at)}</p>
+        <div class="detail-keyvals">
+          <div><small>IPv4</small><strong>${esc(session.ipv4 || '—')}</strong></div>
+          <div><small>IPv6</small><strong>${esc(session.ipv6 || '—')}</strong></div>
+          <div><small>Client MAC</small><strong>${esc(session.mac || '—')}</strong></div>
+        </div>`;
+    }
     patchList(
       $('#reset-list'),
       pageItems('resets', data.resets),

@@ -123,6 +123,7 @@ class AccountingRecord(Base):
     upload_bytes: Mapped[int] = mapped_column(BigInteger)
     download_bytes: Mapped[int] = mapped_column(BigInteger)
     fingerprint: Mapped[str] = mapped_column(String(64))
+    session_details: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True))
 
 
 class Checkpoint(Base):

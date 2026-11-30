@@ -2417,6 +2417,7 @@ dialog::backdrop {
   font-size: 12px;
   font-weight: 550;
   display: block;
+  overflow-wrap: anywhere;
 }
 .detail-keyvals .badge {
   margin-bottom: 3px;

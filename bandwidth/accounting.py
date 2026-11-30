@@ -4,6 +4,7 @@ import hashlib
 import json
 import logging
 import os
+from copy import deepcopy
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Protocol
@@ -15,6 +16,7 @@ from bandwidth.config import settings
 from bandwidth.db import utcnow
 from bandwidth.defaults import discover
 from bandwidth.engine import effective_assignment, ensure_period, evaluate, lock_user, quota_window
+from bandwidth.ise_accounting import decode_envelope
 from bandwidth.models import AccountingRecord, Checkpoint, Inbox, Period, PolicyVersion, User
 from bandwidth.schemas import Measurement, PolicySpec
 
@@ -58,10 +60,17 @@ def radius_measurement(raw):
         kind="cumulative",
         upload=counter("Acct-Input-Octets") + (int(raw.get("Acct-Input-Gigawords", 0)) << 32),
         download=counter("Acct-Output-Octets") + (int(raw.get("Acct-Output-Gigawords", 0)) << 32),
+        session_details=raw.get("session_details"),
     )
 
 
+class RejectedEnvelope(Exception):
+    pass
+
+
 class JSONLAccounting:
+    max_line_bytes = 65536
+
     def __init__(self, path, radius=False):
         self.path = Path(path)
         self.radius = radius
@@ -79,25 +88,33 @@ class JSONLAccounting:
                 )
             stream.seek(cursor.get("offset", 0))
             records = []
-            rejected = cursor.get("rejected_lines", 0)
+            checkpoint = deepcopy(cursor)
+            checkpoint["identity"] = identity
             for _ in range(limit):
                 position = stream.tell()
-                line = stream.readline(65537)
-                if len(line) > 65536:
-                    raise ValueError("Accounting line exceeds 64 KiB")
+                line = stream.readline(self.max_line_bytes + 1)
+                if len(line) > self.max_line_bytes:
+                    raise ValueError("Accounting line exceeds the source line-size limit")
                 if not line or not line.endswith(b"\n"):
                     stream.seek(position)
                     break
-                record = self.parse_line(line)
-                if record is None:
-                    rejected += 1
+                checkpoint["offset"] = position
+                try:
+                    record = self.read_record(line, checkpoint)
+                except RejectedEnvelope:
+                    checkpoint["rejected_lines"] = checkpoint.get("rejected_lines", 0) + 1
                     log.warning("Rejected rsyslog accounting envelope at byte %d", position)
-                else:
+                    continue
+                if record is not None:
                     records.append(record)
-            checkpoint = {"identity": identity, "offset": stream.tell()}
-            if rejected:
-                checkpoint["rejected_lines"] = rejected
+            checkpoint["offset"] = stream.tell()
             return records, checkpoint
+
+    def read_record(self, line, checkpoint):
+        record = self.parse_line(line)
+        if record is None:
+            raise RejectedEnvelope
+        return record
 
     def parse_line(self, line):
         raw = json.loads(line)
@@ -129,6 +146,27 @@ class RsyslogAccounting(JSONLAccounting):
             return None
 
 
+class CiscoISEAccounting(JSONLAccounting):
+    # The raw syslog collector accepts 64 KiB messages before JSON escaping.
+    max_line_bytes = 512 * 1024
+
+    def __init__(self, path):
+        super().__init__(path)
+        self.name = "cisco-ise-jsonl"
+
+    def read_record(self, line, checkpoint):
+        try:
+            raw = decode_envelope(json.loads(line), checkpoint)
+            if raw is None:
+                return None
+            record = radius_measurement(raw)
+            if record.observed_at <= utcnow():
+                return record
+        except (KeyError, TypeError, ValueError, OverflowError, OSError, RecursionError):
+            raise RejectedEnvelope from None
+        raise RejectedEnvelope
+
+
 def source_adapter():
     config = settings()
     if config.accounting_source == "mock":
@@ -137,7 +175,12 @@ def source_adapter():
         return JSONLAccounting(config.accounting_file, config.accounting_source == "radius-jsonl")
     if config.accounting_source == "rsyslog-radius-jsonl" and config.accounting_file:
         return RsyslogAccounting(config.accounting_file)
-    raise ValueError("Configure ACCOUNTING_SOURCE=mock, jsonl, radius-jsonl, or rsyslog-radius-jsonl and ACCOUNTING_FILE")
+    if config.accounting_source == "cisco-ise-jsonl" and config.accounting_file:
+        return CiscoISEAccounting(config.accounting_file)
+    raise ValueError(
+        "Configure ACCOUNTING_SOURCE=mock, jsonl, radius-jsonl, rsyslog-radius-jsonl, or cisco-ise-jsonl"
+        " and ACCOUNTING_FILE for a file source"
+    )
 
 
 def difference(current, previous):
@@ -163,7 +206,7 @@ def ingest_record(db, source, measurement: Measurement, now=None):
     if measurement.observed_at > now:
         raise ValueError("Future accounting timestamps are not accepted")
     up, down = measurement.counters()
-    canonical = measurement.model_dump(mode="json")
+    canonical = measurement.model_dump(mode="json", exclude={"session_details"})
     canonical.update(
         upload=up,
         download=down,
@@ -222,6 +265,7 @@ def ingest_record(db, source, measurement: Measurement, now=None):
         upload_bytes=delta_up,
         download_bytes=delta_down,
         fingerprint=fingerprint,
+        session_details=measurement.session_details.model_dump() if measurement.session_details else None,
     )
     adjust_periods(db, record, delta_up, delta_down)
     db.add(record)

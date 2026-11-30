@@ -32,6 +32,7 @@ from bandwidth.engine import (
     reset_usage,
 )
 from bandwidth.models import (
+    AccountingRecord,
     Admin,
     AdminSession,
     Assignment,
@@ -481,7 +482,18 @@ def history(user_id: int, actor=ReaderOnly):
     with transaction() as db:
         if not db.get(User, user_id):
             raise HTTPException(404, "Subscriber not found")
+        last_ise = db.scalar(
+            select(AccountingRecord)
+            .where(AccountingRecord.user_id == user_id, AccountingRecord.source == "cisco-ise-jsonl")
+            .order_by(AccountingRecord.observed_at.desc(), AccountingRecord.external_id.desc())
+            .limit(1)
+        )
         return {
+            "last_ise_session": (
+                {"observed_at": last_ise.observed_at, **last_ise.session_details}
+                if last_ise and last_ise.session_details
+                else None
+            ),
             "resets": [
                 {
                     "id": r.id,
@@ -606,6 +618,7 @@ def status_view(db):
                 "source": c.source,
                 "updated_at": c.updated_at,
                 "rejected_lines": c.cursor.get("rejected_lines", 0),
+                "dropped_messages": c.cursor.get("dropped_messages", 0),
             }
             for c in db.scalars(select(Checkpoint))
         ],

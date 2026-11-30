@@ -5,11 +5,11 @@ Complete the [CachyOS prerequisites](../README.md#set-up-on-cachyos), then run t
 | Test | What to edit manually | What success looks like |
 | --- | --- | --- |
 | **1. Local mock test** | Edit four settings in `.env`. Use your checkout path and pilot database. | Sample usage flows through rsyslog on TCP **5514** and triggers **MOCK · confirmed**. |
-| **2. Capture from Cisco ISE** | Set `ISE_SYSLOG_BIND` to the CachyOS host's private IPv4 address. Add an ISE remote logging target for TCP **5515** and select **RADIUS Accounting**. | Native ISE messages appear in `data/rsyslog/ise-raw.jsonl`. |
+| **2. Capture and ingest from Cisco ISE** | Set `ISE_SYSLOG_BIND` and the ISE logging target for TCP **5515**. Select `cisco-ise-jsonl` and the capture path in `.env`. | Native usage and reported client addresses appear in the middleware. |
 | **3. ISE preflight** | Fill in the ISE connection settings in `.env`, edit your local contract JSON, and enter the actual pilot subscriber name. | GET requests confirm the exact ISE version and the subscriber's active profile. |
 | **4. Live enforcement pilot** | Set a fresh database URL and switch `ISE_MODE` to `live` after preflight passes. | The pilot session changes from **NORMAL** to **LIMITED** and back, with the expected rates on the NAS. |
 
-Use the shipped rsyslog configuration files as-is for the ports shown. Test 2 captures raw Cisco records for inspection. Test 4 requires a verified exporter that converts them to the normalized format accepted on port 5514. That native conversion still needs samples from your ISE deployment.
+Use the shipped rsyslog configuration files as-is for the ports shown. Port 5514 accepts normalized records for the local mock test. Port 5515 captures native Cisco accounting, which the middleware can read directly using `cisco-ise-jsonl`.
 
 ## 1. Run the local mock test
 
@@ -108,7 +108,21 @@ Keep `ISE_MODE=mock` and keep `ACCOUNTING_FILE` pointing to `accounting.jsonl`. 
 3. **In the ISE admin portal**, record the exact release and patch. Under **Administration → System → Logging → Remote Logging Targets**, add a target using the same **CachyOS address**, port **5515**, and **TCP**. Under **Logging Categories**, associate the target with **RADIUS Accounting**. Confirm the menu labels and transport options for your installed release.
 4. **On the pilot NAS**, enable periodic RADIUS accounting updates. Connect one test subscriber, generate traffic, wait for an Interim-Update, then disconnect. Run `wc -l data/rsyslog/ise-raw.jsonl` to check that the file grows. If it stays empty, check the collector bind address, network ACL, ISE target/category, and NAS accounting in that order.
 
-For the native format mapping, collect one Start, Interim-Update, and Stop from the same test session. Redact identities, addresses, device IDs, and credentials. Preserve field names, separators, escaping, segment numbers, and consistent redacted identifiers so the events can still be correlated. Include the exact ISE release and patch.
+### Read the native capture with the middleware
+
+1. Use a separate pilot database. The worker reads the selected file from the beginning on first run. If the existing capture contains other subscribers, copy only your pilot subscriber’s complete events (all segments of each event) into a separate file for the mock replay, or start with a fresh pilot capture. Retain the original capture.
+2. Stop `make dev` and **edit `.env`**. Keep `ISE_MODE=mock` and use the absolute capture file path from your checkout.
+
+   ```dotenv
+   ACCOUNTING_SOURCE=cisco-ise-jsonl
+   ACCOUNTING_FILE="/absolute/checkout/data/rsyslog/ise-raw.jsonl"
+   ISE_MODE=mock
+   ```
+
+3. Start `make dev` to apply the migration and restart the worker. In **Subscribers**, register the exact username from ISE and assign its pilot policy, or enable a default policy in an isolated pilot to allow discovery. An unknown username without a default blocks the batch so its data can be processed after registration.
+4. Generate network traffic and wait for an Interim-Update. Open **Subscribers → History → Usage & resets**. **Last Cisco ISE accounting report** shows the last report type, event time, and the IPv4, IPv6, and MAC values included in that event. Under **Overview → Accounting input**, watch for rejected lines or dropped incomplete messages.
+
+Native ingestion supports the `CISE_RADIUS_Accounting` format with sequence, segment count, and zero-based segment number captured by the supplied rsyslog listener. Each complete Start, Interim-Update, or Stop is one accounting event. The worker uses `Event-Timestamp` and the RADIUS cumulative counters. Keep the selected file append-only. If you retest with a replacement file, use a new pilot database so an old checkpoint or previously imported usage cannot affect the result.
 
 ## 3. Run the read-only ISE preflight
 
@@ -157,18 +171,18 @@ uv run --locked --python 3.12 python -m bandwidth.cli ise-preflight --username '
 
 ## 4. Run the controlled live pilot
 
-1. Wait for the normalized accounting feed to be verified and obtain approval for pilot writes and CoA. Stop `make dev` and stop the accounting collector. Archive the mock spool and create a separate database and empty spool for the live pilot.
+1. Verify the native accounting feed in mock mode and obtain approval for pilot writes and CoA. Stop `make dev` and prepare a fresh database and capture containing only the authorized test subscriber. To roll over the capture file, stop the ISE capture collector before archiving it. Restart the collector with the same `ISE_SYSLOG_BIND` and Docker user settings after creating the new file.
 
    ```sh
-   docker compose -f integrations/rsyslog/compose.yaml stop accounting
-   mv -- data/rsyslog/accounting.jsonl "data/rsyslog/accounting-mock-$(date -u +%Y%m%dT%H%M%SZ).jsonl"
-   (umask 077; touch data/rsyslog/accounting.jsonl)
+   docker compose -f integrations/rsyslog/compose.yaml --profile capture stop ise-capture
+   mv -- data/rsyslog/ise-raw.jsonl "data/rsyslog/ise-raw-mock-$(date -u +%Y%m%dT%H%M%SZ).jsonl"
+   (umask 077; touch data/rsyslog/ise-raw.jsonl)
    docker compose exec -T db createdb -U bandwidth bandwidth_ise_live_pilot
-   docker compose -f integrations/rsyslog/compose.yaml up -d accounting
+   docker compose -f integrations/rsyslog/compose.yaml --profile capture up -d ise-capture
    ```
 
-2. **Edit `.env` again.** Change the database name in `DATABASE_URL` to `bandwidth_ise_live_pilot` and set `ISE_MODE=live`. Keep `ACCOUNTING_SOURCE=rsyslog-radius-jsonl` and the absolute `ACCOUNTING_FILE` path from Test 1.
-3. Start `make dev` and run `make bootstrap` in another terminal for the new database. Register only the authorized pilot subscriber in the dashboard and assign a policy with the verified contract speeds. Start delivering normalized accounting after registering that subscriber.
+2. **Edit `.env` again.** Change the database name in `DATABASE_URL` to `bandwidth_ise_live_pilot` and set `ISE_MODE=live`. Keep `ACCOUNTING_SOURCE=cisco-ise-jsonl` and set `ACCOUNTING_FILE` to the absolute path of the fresh capture.
+3. Start `make dev` and run `make bootstrap` in another terminal for the new database. Register only the authorized pilot subscriber in the dashboard and assign a policy with the verified contract speeds. Generate accounting after registering that subscriber.
 4. Observe **NORMAL**, send usage to cross the quota, observe **LIMITED**, then reset the pilot allowance to return to **NORMAL**. Check the effective profile in ISE and the applied rates on the NAS after both transitions.
 5. If the pilot fails, stop the worker and restore the pilot authorization and session using your site's ISE procedure. Switch `ISE_MODE` back to `mock` before restarting local validation. The appliance retains the last applied authorization until it is restored.
 

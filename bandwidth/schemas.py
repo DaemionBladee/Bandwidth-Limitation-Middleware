@@ -167,6 +167,14 @@ class AssignmentInput(BaseModel):
     application: Literal["immediate", "next_period"] = "immediate"
 
 
+class AccountingSessionDetails(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    status: Literal["Start", "Interim-Update", "Stop"]
+    ipv4: str | None = Field(default=None, max_length=15)
+    ipv6: str | None = Field(default=None, max_length=64)
+    mac: str | None = Field(default=None, max_length=17)
+
+
 class Measurement(BaseModel):
     model_config = ConfigDict(extra="forbid")
     record_id: str = Field(min_length=1, max_length=250)
@@ -177,6 +185,7 @@ class Measurement(BaseModel):
     upload: int = Field(ge=0, le=MAX_COUNTER)
     download: int = Field(ge=0, le=MAX_COUNTER)
     unit: Literal["bytes", "KB", "MB", "GB", "KiB", "MiB", "GiB"] = "bytes"
+    session_details: AccountingSessionDetails | None = None
 
     @field_validator("observed_at")
     @classmethod
