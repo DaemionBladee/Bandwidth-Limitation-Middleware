@@ -123,6 +123,17 @@ Keep `ISE_MODE=mock` and keep `ACCOUNTING_FILE` pointing to `accounting.jsonl`. 
 4. Open **Endpoints** and connect a test device. A Start or Interim-Update adds it to the list with the client addresses reported by ISE. A Stop removes that session from the list. A session also leaves the list after 90 minutes without an update by default. Set `ISE_ENDPOINT_TIMEOUT_MINUTES` in `.env` if needed and choose a value longer than the network device’s normal accounting interval.
 5. Open **Subscribers → History → Usage & resets** for the subscriber’s last ISE report and usage history. That history remains available after disconnect. Under **Overview → Accounting input**, watch for rejected lines or dropped incomplete messages.
 
+**Read accounting every five minutes.** Add `ACCOUNTING_POLL_INTERVAL_SECONDS=300` to `.env` and restart
+the middleware. This sets the worker’s reading interval. Huawei and ISE still control when the source emits
+Interim-Updates. A new report can wait until the next scheduled read. Once the worker starts reading a backlog,
+it continues in bounded batches until it catches up. Other periodic worker jobs keep their existing interval.
+**Overview → Accounting input** shows the configured interval and last read.
+
+**View usage without a policy.** **Endpoints → Session transfer** shows upload and download for the current
+reported session. **Subscribers → Usage** and the subscriber’s **History** show the last seven days of recorded
+transfer when the subscriber has no active allowance. For subscribers with an active allowance, those views
+show usage against that quota.
+
 Native ingestion supports the `CISE_RADIUS_Accounting` format with sequence, segment count, and zero-based segment number captured by the supplied rsyslog listener. Each complete Start, Interim-Update, or Stop is one accounting event. The worker uses `Event-Timestamp` and the RADIUS cumulative counters. The endpoint list follows these accounting events. Its initial population depends on which sessions have reported to your capture. Keep the selected file append-only. If you retest with a replacement file, use a new pilot database so an old checkpoint or previously imported usage cannot affect the result.
 
 ## 3. Run the read-only ISE preflight

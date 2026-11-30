@@ -14,6 +14,7 @@ class Settings(BaseSettings):
     admin_api_token: str = ""
     accounting_source: str = "mock"
     accounting_file: str = ""
+    accounting_poll_interval_seconds: int | None = Field(default=None, ge=1, le=3600)
     ise_endpoint_timeout_minutes: int = Field(default=90, ge=1, le=1440)
     ise_mode: str = "mock"
     ise_base_url: str = ""
@@ -24,6 +25,10 @@ class Settings(BaseSettings):
     ise_timeout_seconds: float = Field(default=5, gt=0, le=30)
     worker_interval_seconds: int = Field(default=5, ge=1, le=3600)
     enforcement_max_attempts: int = Field(default=5, ge=1, le=10)
+
+    @property
+    def accounting_poll_seconds(self) -> int:
+        return self.accounting_poll_interval_seconds or self.worker_interval_seconds
 
 
 @lru_cache

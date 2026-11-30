@@ -4,7 +4,7 @@ import logging
 import time
 from datetime import timedelta
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from bandwidth.accounting import ingest_batch
 from bandwidth.config import settings
@@ -22,6 +22,18 @@ def schedule():
     with transaction() as db:
         for kind in PERIODIC:
             enqueue(db, kind, f"periodic:{kind}")
+        # Make a healthy, pending read job eligible on startup so configuration changes take effect.
+        now = utcnow()
+        db.execute(
+            update(Job)
+            .where(
+                Job.dedupe_key == "periodic:ingest",
+                Job.status == "pending",
+                Job.attempts == 0,
+                Job.available_at > now,
+            )
+            .values(available_at=now)
+        )
 
 
 def enforce(db, job, adapter=None):
@@ -96,10 +108,15 @@ def process(claimed, adapter=None):
             if job.status != "running" or job.lease_token != token:
                 return
             now = utcnow()
+            config = settings()
+            interval = config.worker_interval_seconds
             if job.kind == "enforce":
                 enforce(db, job, adapter)
             elif job.kind == "ingest":
-                ingest_batch(db)
+                _, batch_full = ingest_batch(db)
+                # A full batch might have more unread lines, including when
+                # all parsed records were duplicates or partial messages.
+                interval = 0 if batch_full else config.accounting_poll_seconds
             elif job.kind in ("evaluate", "rollover"):
                 for user_id in db.scalars(select(User.id).order_by(User.id)):
                     evaluate(db, user_id, now)
@@ -109,7 +126,7 @@ def process(claimed, adapter=None):
                 raise ValueError("Unknown job kind")
             if job.kind in PERIODIC:
                 job.status, job.last_error, job.attempts = "pending", None, 0
-                job.available_at = utcnow() + timedelta(seconds=settings().worker_interval_seconds)
+                job.available_at = utcnow() + timedelta(seconds=interval)
             job.lease_until, job.lease_token = None, None
     except Exception as exc:
         # A failed transaction rolls back both accounting and its checkpoint.

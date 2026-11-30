@@ -26,7 +26,7 @@ log = logging.getLogger(__name__)
 class AccountingSource(Protocol):
     name: str
 
-    def fetch(self, db, cursor: dict, limit: int) -> tuple[list[Measurement], dict]: ...
+    def fetch(self, db, cursor: dict, limit: int) -> tuple[list[Measurement], dict, bool]: ...
 
 
 class MockAccounting:
@@ -36,9 +36,8 @@ class MockAccounting:
         rows = db.scalars(
             select(Inbox).where(Inbox.id > cursor.get("id", 0)).order_by(Inbox.id).limit(limit)
         ).all()
-        return [Measurement.model_validate(r.record) for r in rows], {
-            "id": rows[-1].id if rows else cursor.get("id", 0)
-        }
+        checkpoint = {"id": rows[-1].id if rows else cursor.get("id", 0)}
+        return [Measurement.model_validate(r.record) for r in rows], checkpoint, len(rows) == limit
 
 
 def radius_measurement(raw):
@@ -90,6 +89,7 @@ class JSONLAccounting:
             records = []
             checkpoint = deepcopy(cursor)
             checkpoint["identity"] = identity
+            batch_full = True
             for _ in range(limit):
                 position = stream.tell()
                 line = stream.readline(self.max_line_bytes + 1)
@@ -97,6 +97,7 @@ class JSONLAccounting:
                     raise ValueError("Accounting line exceeds the source line-size limit")
                 if not line or not line.endswith(b"\n"):
                     stream.seek(position)
+                    batch_full = False
                     break
                 checkpoint["offset"] = position
                 try:
@@ -108,7 +109,7 @@ class JSONLAccounting:
                 if record is not None:
                     records.append(record)
             checkpoint["offset"] = stream.tell()
-            return records, checkpoint
+            return records, checkpoint, batch_full
 
     def read_record(self, line, checkpoint):
         record = self.parse_line(line)
@@ -298,7 +299,7 @@ def ingest_batch(db, adapter=None, limit=250):
     adapter = adapter or source_adapter()
     db.execute(insert(Checkpoint).values(source=adapter.name, cursor={}).on_conflict_do_nothing())
     checkpoint = db.scalar(select(Checkpoint).where(Checkpoint.source == adapter.name).with_for_update())
-    records, cursor = adapter.fetch(db, checkpoint.cursor, limit)
+    records, cursor, batch_full = adapter.fetch(db, checkpoint.cursor, limit)
     discover(db, records, adapter.name, utcnow())
     # A stable lock order prevents deadlocks between a multi-user batch and policy edits.
     names = {r.username for r in records}
@@ -306,4 +307,4 @@ def ingest_batch(db, adapter=None, limit=250):
         lock_user(db, user_id)
     count = sum(ingest_record(db, adapter.name, record) for record in records)
     checkpoint.cursor, checkpoint.updated_at = cursor, utcnow()
-    return count
+    return count, batch_full

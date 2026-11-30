@@ -591,11 +591,18 @@ function renderEndpoints() {
       <td>${esc(device.mac || '—')}</td>
       <td>${esc(device.ipv4 || '—')}</td>
       <td>${esc(device.ipv6 || '—')}</td>
+      <td>
+        <strong>${bytes(device.upload_bytes + device.download_bytes)}</strong>
+        <small>↑ ${bytes(device.upload_bytes)} · ↓ ${bytes(device.download_bytes)}</small>
+      </td>
       <td><time datetime="${esc(device.observed_at)}">${date(device.observed_at)}</time></td>
     </tr>`,
     (device) => JSON.stringify([device, displayZone]),
   );
   renderPager('endpoints');
+}
+function displayedUsage(user) {
+  return user.period_active ? user.used_bytes : user.recorded_upload_bytes + user.recorded_download_bytes;
 }
 function filteredUsers() {
   const query = $('#subscriber-search').value.trim().toLowerCase();
@@ -613,7 +620,7 @@ function filteredUsers() {
   const sort = $('#subscriber-sort').value;
   return list.sort((a, b) =>
     sort === 'usage'
-      ? b.used_bytes - a.used_bytes || a.username.localeCompare(b.username)
+      ? displayedUsage(b) - displayedUsage(a) || a.username.localeCompare(b.username)
       : sort === 'reset'
         ? (a.next_reset ? new Date(a.next_reset).getTime() : Infinity) -
             (b.next_reset ? new Date(b.next_reset).getTime() : Infinity) ||
@@ -647,13 +654,19 @@ function renderUserRow(user) {
       </div>
     </td>
     <td role="cell" class="allowance-cell">
-      <span class="mobile-cell-label" aria-hidden="true">Allowance used</span>
+      <span class="mobile-cell-label" aria-hidden="true">Usage</span>
+      ${user.period_active ? `
       <div class="usage-amount">
         <span>${bytes(user.used_bytes)}</span>
         <small>/ ${user.quota_bytes ? bytes(user.quota_bytes) : '—'}</small>
       </div>
       <div class="meter ${percent(user) >= 100 ? 'over' : ''}"><span></span></div>
-      <small>${user.remaining_bytes !== null ? `${bytes(user.remaining_bytes)} remaining` : 'No active allowance'}</small>
+      <small>${bytes(user.remaining_bytes)} remaining</small>
+      ` : `
+      <strong>${bytes(displayedUsage(user))}</strong>
+      <small>Recorded · last 7 days</small>
+      <span class="speed-values">↑ ${bytes(user.recorded_upload_bytes)} · ↓ ${bytes(user.recorded_download_bytes)}</span>
+      `}
     </td>
     <td role="cell">
       <span class="mobile-cell-label" aria-hidden="true">Speed profile</span>
@@ -703,7 +716,8 @@ function renderUsers() {
   );
   shown.forEach((user) => {
     const row = $(`#users-table tr[data-key="${user.id}"]`);
-    $('.meter span', row).style.width = `${percent(user)}%`;
+    const meter = $('.meter span', row);
+    if (meter) meter.style.width = `${percent(user)}%`;
   });
   $('#users-empty').hidden = users.length !== 0;
   $('#search-empty').hidden = !users.length || list.length !== 0;
@@ -1185,6 +1199,9 @@ function updateClock() {
       `Updated ${new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23', timeZone: displayZone }).format(lastUpdated)}`,
     );
   if (snapshot) {
+    const seconds = snapshot.status.accounting_poll_seconds;
+    const interval = seconds % 60 === 0 ? `${seconds / 60} min` : `${seconds} sec`;
+    setText('#accounting-schedule', `Scheduled file or inbox read every ${interval}.`);
     const checkpoint = snapshot.status.checkpoints.find(
       (c) => c.source === snapshot.status.accounting_source,
     );
@@ -1193,7 +1210,7 @@ function updateClock() {
     setText(
       '#checkpoint',
       checkpoint
-        ? `Last ingestion · ${date(checkpoint.updated_at)}${rejected ? ` · ${num(rejected)} rejected lines` : ''}${dropped ? ` · ${num(dropped)} incomplete messages dropped` : ''}`
+        ? `Last read · ${date(checkpoint.updated_at)}${rejected ? ` · ${num(rejected)} rejected lines` : ''}${dropped ? ` · ${num(dropped)} incomplete messages dropped` : ''}`
         : 'No checkpoint yet · start the background worker',
     );
   }
@@ -1410,9 +1427,15 @@ function renderDetail() {
       : 'No policy assigned',
   );
   const state = user.ise;
+  const upload = user.period_active ? user.upload_bytes : user.recorded_upload_bytes;
+  const download = user.period_active ? user.download_bytes : user.recorded_download_bytes;
+  const usageCaption = user.period_active ? `/ ${bytes(user.quota_bytes)}` : 'Recorded · last 7 days';
+  const meter = user.period_active
+    ? `<div class="meter ${percent(user) >= 100 ? 'over' : ''}"><span></span></div>`
+    : '';
   $('#detail-summary').innerHTML =
-    `<div class="detail-usage"><div class="detail-usage-head"><div><strong>${bytes(user.used_bytes)}</strong><small>/ ${user.quota_bytes ? bytes(user.quota_bytes) : '—'}</small></div>${state ? badge(state.desired.mode, isLimited(user) ? 'warning' : '') : badge('Unassigned', 'neutral')}</div><div class="meter ${percent(user) >= 100 ? 'over' : ''}"><span></span></div><p><span>↑ ${bytes(user.upload_bytes)} uploaded</span><span>↓ ${bytes(user.download_bytes)} downloaded</span></p></div><div class="detail-keyvals"><div><small>Remaining allowance</small><strong>${user.remaining_bytes !== null ? bytes(user.remaining_bytes) : 'No active allowance'}</strong></div><div><small>Next reset · ${esc(user.timezone || displayZone)}</small><strong>${date(user.next_reset, user.timezone || displayZone)}</strong></div><div><small>Requested profile</small><strong>${state ? `${num(state.desired.download_kbps / 1000)} / ${num(state.desired.upload_kbps / 1000)} Mbps` : '—'}</strong></div><div><small>Confirmed enforcement</small>${state?.confirmed ? badge(`${state.confirmed_adapter === 'mock' ? 'MOCK · ' : ''}${state.confirmed.mode}`, state.confirmed_generation !== state.generation ? 'warning' : 'neutral') : '<strong>Not confirmed</strong>'}<span class="state-note">${state ? esc(state.status) : 'Assign a policy to begin'}</span></div></div>${state?.last_error ? `<p class="detail-error">${esc(state.last_error)}</p>` : ''}`;
-  $('.meter span', $('#detail-summary')).style.width = `${percent(user)}%`;
+    `<div class="detail-usage"><div class="detail-usage-head"><div><strong>${bytes(upload + download)}</strong><small>${usageCaption}</small></div>${state ? badge(state.desired.mode, isLimited(user) ? 'warning' : '') : badge('Unassigned', 'neutral')}</div>${meter}<p><span>↑ ${bytes(upload)} uploaded</span><span>↓ ${bytes(download)} downloaded</span></p></div><div class="detail-keyvals"><div><small>Remaining allowance</small><strong>${user.remaining_bytes !== null ? bytes(user.remaining_bytes) : 'No active allowance'}</strong></div><div><small>Next reset · ${esc(user.timezone || displayZone)}</small><strong>${date(user.next_reset, user.timezone || displayZone)}</strong></div><div><small>Requested profile</small><strong>${state ? `${num(state.desired.download_kbps / 1000)} / ${num(state.desired.upload_kbps / 1000)} Mbps` : '—'}</strong></div><div><small>Confirmed enforcement</small>${state?.confirmed ? badge(`${state.confirmed_adapter === 'mock' ? 'MOCK · ' : ''}${state.confirmed.mode}`, state.confirmed_generation !== state.generation ? 'warning' : 'neutral') : '<strong>Not confirmed</strong>'}<span class="state-note">${state ? esc(state.status) : 'Assign a policy to begin'}</span></div></div>${state?.last_error ? `<p class="detail-error">${esc(state.last_error)}</p>` : ''}`;
+  if (meter) $('.meter span', $('#detail-summary')).style.width = `${percent(user)}%`;
   $('#detail-reset').disabled = !user.period_id;
   $('#detail-reconcile').disabled = !state;
   applyAccess();

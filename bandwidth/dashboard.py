@@ -11,7 +11,7 @@ import psycopg
 from fastapi import HTTPException
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import StreamingResponse
-from sqlalchemy import func, select, text
+from sqlalchemy import func, select, text, true
 
 from bandwidth.accounts import account_views
 from bandwidth.auth import authenticate
@@ -55,9 +55,24 @@ def connected_endpoints(db, now):
         .order_by(record.user_id, record.session_id, record.observed_at.desc(), record.external_id.desc())
         .subquery()
     )
+    usage = (
+        select(
+            func.sum(record.upload_bytes).label("upload_bytes"),
+            func.sum(record.download_bytes).label("download_bytes"),
+        )
+        .where(
+            record.source == CISCO_ISE_ACCOUNTING,
+            record.user_id == latest.c.user_id,
+            record.session_id == latest.c.session_id,
+            record.observed_at <= now,
+        )
+        .correlate(latest)
+        .lateral()
+    )
     rows = db.execute(
-        select(latest, User.username)
+        select(latest, User.username, usage)
         .join(User, User.id == latest.c.user_id)
+        .join(usage, true())
         .where(latest.c.session_details["status"].astext.in_(("Start", "Interim-Update")))
         .order_by(latest.c.observed_at.desc(), latest.c.id.desc())
     )
@@ -76,6 +91,8 @@ def connected_endpoints(db, now):
                 "mac": mac,
                 "ipv4": details.get("ipv4"),
                 "ipv6": details.get("ipv6"),
+                "upload_bytes": int(row.upload_bytes or 0),
+                "download_bytes": int(row.download_bytes or 0),
                 "observed_at": row.observed_at,
             }
         )
@@ -85,7 +102,7 @@ def connected_endpoints(db, now):
 def dashboard_snapshot(timezone="UTC", now=None, *, principal=None):
     # Import serializers after the API has been initialized; route handlers and
     # the event stream use the same representations and authorization boundary.
-    from bandwidth.api import audit_views, policy_views, status_view, user_view
+    from bandwidth.api import audit_views, policy_views, status_view, user_views
 
     now = now or utcnow()
     zone = validate_timezone(timezone)
@@ -109,7 +126,7 @@ def dashboard_snapshot(timezone="UTC", now=None, *, principal=None):
         }
         return jsonable_encoder(
             {
-                "users": [user_view(db, row, now) for row in db.scalars(select(User).order_by(User.id))],
+                "users": user_views(db, now),
                 "connected_endpoints": connected_endpoints(db, now),
                 "policies": policy_views(db),
                 "status": status_view(db),

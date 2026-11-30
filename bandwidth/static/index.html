@@ -356,7 +356,7 @@
                   <thead role="rowgroup">
                     <tr role="row">
                       <th role="columnheader" scope="col">Subscriber</th>
-                      <th role="columnheader" scope="col">Allowance used</th>
+                      <th role="columnheader" scope="col">Usage</th>
                       <th role="columnheader" scope="col">Speed profile</th>
                       <th role="columnheader" scope="col">Enforcement</th>
                       <th role="columnheader" scope="col">Next reset <small id="table-zone">UTC</small></th>
@@ -410,6 +410,7 @@
                     Usage records are deduplicated and normalized to bytes. Upload and download both count
                     toward the quota.
                   </p>
+                  <p id="accounting-schedule" class="muted"></p>
                   <button id="mock-usage" data-permission="accounting.submit" class="secondary">
                     <svg><use href="#i-plus" /></svg>Submit mock usage
                   </button>
@@ -443,6 +444,7 @@
                     <th scope="col">Client MAC</th>
                     <th scope="col">IPv4</th>
                     <th scope="col">IPv6</th>
+                    <th scope="col">Session transfer</th>
                     <th scope="col">Last reported</th>
                   </tr>
                 </thead>

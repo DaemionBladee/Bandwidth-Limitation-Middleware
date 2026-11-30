@@ -1,3 +1,4 @@
+from datetime import timedelta
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
@@ -410,7 +411,30 @@ def assignment(user_id: int, body: AssignmentInput, actor=Depends(require_permis
         return {"id": row.id, "effective_from": row.effective_from}
 
 
-def user_view(db, user, now):
+def recent_recorded_usage(db, now, user_id=None):
+    record = AccountingRecord
+    totals = (
+        select(record.user_id, func.sum(record.upload_bytes), func.sum(record.download_bytes))
+        .where(record.observed_at > now - timedelta(days=7), record.observed_at <= now)
+        .group_by(record.user_id)
+    )
+    if user_id is not None:
+        totals = totals.where(record.user_id == user_id)
+    return {id_: (int(upload), int(download)) for id_, upload, download in db.execute(totals)}
+
+
+def user_views(db, now):
+    recorded = recent_recorded_usage(db, now)
+    return [
+        user_view(db, row, now, recorded.get(row.id, (0, 0)))
+        for row in db.scalars(select(User).order_by(User.id))
+    ]
+
+
+def user_view(db, user, now, recorded_usage=None):
+    if recorded_usage is None:
+        recorded_usage = recent_recorded_usage(db, now, user.id).get(user.id, (0, 0))
+    recorded_upload, recorded_download = recorded_usage
     assignment = effective_assignment(db, user.id, now)
     version = db.get(PolicyVersion, assignment.version_id) if assignment else None
     spec = PolicySpec.model_validate(version.spec) if version else None
@@ -449,6 +473,8 @@ def user_view(db, user, now):
         "period_ends_at": period.ends_at if period else None,
         "upload_bytes": period.upload_bytes if period else 0,
         "download_bytes": period.download_bytes if period else 0,
+        "recorded_upload_bytes": recorded_upload,
+        "recorded_download_bytes": recorded_download,
         "quota_bytes": spec.quota_bytes if spec else None,
         "remaining_bytes": max(0, spec.quota_bytes - used) if spec and bounds.start else None,
         "next_reset": bounds.next_boundary if bounds else None,
@@ -474,7 +500,7 @@ def user_view(db, user, now):
 @app.get("/api/users")
 def users(actor=ReaderOnly):
     with transaction() as db:
-        return [user_view(db, row, utcnow()) for row in db.scalars(select(User).order_by(User.id))]
+        return user_views(db, utcnow())
 
 
 @app.get("/api/users/{user_id}/history")
@@ -606,6 +632,7 @@ def status_view(db):
     return {
         "ise_mode": settings().ise_mode,
         "accounting_source": settings().accounting_source,
+        "accounting_poll_seconds": settings().accounting_poll_seconds,
         "live_adapter_selected": settings().ise_mode == "live",
         "jobs": [
             {"kind": kind, "status": status, "count": count}
