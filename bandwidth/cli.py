@@ -9,7 +9,7 @@ from sqlalchemy import select
 from bandwidth.auth import password_hash
 from bandwidth.db import transaction
 from bandwidth.engine import assign
-from bandwidth.ise import ISEError, live_ise_adapter
+from bandwidth.ise import ISEError, LiveISE
 from bandwidth.models import Admin, Audit, Policy, PolicyVersion, User
 from bandwidth.schemas import PolicySpec
 
@@ -92,7 +92,7 @@ def main():
         if not args.username or not args.username.strip():
             parser.error("ise-preflight requires --username for an active pilot subscriber")
         try:
-            live_ise_adapter().preflight(args.username)
+            LiveISE().preflight(args.username)
         except ISEError as exc:
             raise SystemExit(str(exc)) from None
         print("ISE preflight passed: version and active pilot profile verified with GET requests")

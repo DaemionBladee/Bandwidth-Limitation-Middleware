@@ -1,5 +1,4 @@
 from functools import lru_cache
-from typing import Literal
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -18,7 +17,6 @@ class Settings(BaseSettings):
     accounting_poll_interval_seconds: int | None = Field(default=None, ge=1, le=3600)
     ise_endpoint_timeout_minutes: int = Field(default=90, ge=1, le=1440)
     ise_mode: str = "mock"
-    ise_live_adapter: Literal["contract", "cisco-ise-3.4"] = "contract"
     ise_base_url: str = ""
     ise_username: str = ""
     ise_password: str = ""

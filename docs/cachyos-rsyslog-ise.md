@@ -136,8 +136,6 @@ show usage against that quota.
 
 Native ingestion supports the `CISE_RADIUS_Accounting` format with sequence, segment count, and zero-based segment number captured by the supplied rsyslog listener. Each complete Start, Interim-Update, or Stop is one accounting event. The worker uses `Event-Timestamp` and the RADIUS cumulative counters. The endpoint list follows these accounting events. Its initial population depends on which sessions have reported to your capture. Keep the selected file append-only. If you retest with a replacement file, use a new pilot database so an old checkpoint or previously imported usage cannot affect the result.
 
-For the native ERS and MnT workflow on Cisco ISE 3.4, see the [one-device live pilot](cachyos-ise-34-pilot.md).
-
 ## 3. Run the read-only ISE preflight
 
 Keep `ISE_MODE=mock`. The preflight uses GET requests to verify HTTPS, the version response, and session readback. The update and Change of Authorization (CoA) are exercised in Test 4.
