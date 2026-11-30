@@ -5,7 +5,7 @@ Complete the [CachyOS prerequisites](../README.md#set-up-on-cachyos), then run t
 | Test | What to edit manually | What success looks like |
 | --- | --- | --- |
 | **1. Local mock test** | Edit four settings in `.env`. Use your checkout path and pilot database. | Sample usage flows through rsyslog on TCP **5514** and triggers **MOCK · confirmed**. |
-| **2. Capture and ingest from Cisco ISE** | Set `ISE_SYSLOG_BIND` and the ISE logging target for TCP **5515**. Select `cisco-ise-jsonl` and the capture path in `.env`. | Native usage and reported client addresses appear in the middleware. |
+| **2. Capture and ingest from Cisco ISE** | Set `ISE_SYSLOG_BIND` and the ISE logging target for TCP **5515**. Select `cisco-ise-jsonl` and the capture path in `.env`. | Subscribers are discovered automatically and active devices appear under **Endpoints**. |
 | **3. ISE preflight** | Fill in the ISE connection settings in `.env`, edit your local contract JSON, and enter the actual pilot subscriber name. | GET requests confirm the exact ISE version and the subscriber's active profile. |
 | **4. Live enforcement pilot** | Set a fresh database URL and switch `ISE_MODE` to `live` after preflight passes. | The pilot session changes from **NORMAL** to **LIMITED** and back, with the expected rates on the NAS. |
 
@@ -119,10 +119,11 @@ Keep `ISE_MODE=mock` and keep `ACCOUNTING_FILE` pointing to `accounting.jsonl`. 
    ISE_MODE=mock
    ```
 
-3. Start `make dev` to apply the migration and restart the worker. In **Subscribers**, register the exact username from ISE and assign its pilot policy, or enable a default policy in an isolated pilot to allow discovery. An unknown username without a default blocks the batch so its data can be processed after registration.
-4. Generate network traffic and wait for an Interim-Update. Open **Subscribers → History → Usage & resets**. **Last Cisco ISE accounting report** shows the last report type, event time, and the IPv4, IPv6, and MAC values included in that event. Under **Overview → Accounting input**, watch for rejected lines or dropped incomplete messages.
+3. Start `make dev` to apply the migration and restart the worker. **Overview → Accounting input** should show **CISCO-ISE-JSONL**. The worker automatically creates a **Subscriber** when it sees a new username in a complete native event. An enabled default policy applies at first registration. Without a default, new subscribers appear as unassigned and accounting still imports.
+4. Open **Endpoints** and connect a test device. A Start or Interim-Update adds it to the list with the client addresses reported by ISE. A Stop removes that session from the list. A session also leaves the list after 90 minutes without an update by default. Set `ISE_ENDPOINT_TIMEOUT_MINUTES` in `.env` if needed and choose a value longer than the network device’s normal accounting interval.
+5. Open **Subscribers → History → Usage & resets** for the subscriber’s last ISE report and usage history. That history remains available after disconnect. Under **Overview → Accounting input**, watch for rejected lines or dropped incomplete messages.
 
-Native ingestion supports the `CISE_RADIUS_Accounting` format with sequence, segment count, and zero-based segment number captured by the supplied rsyslog listener. Each complete Start, Interim-Update, or Stop is one accounting event. The worker uses `Event-Timestamp` and the RADIUS cumulative counters. Keep the selected file append-only. If you retest with a replacement file, use a new pilot database so an old checkpoint or previously imported usage cannot affect the result.
+Native ingestion supports the `CISE_RADIUS_Accounting` format with sequence, segment count, and zero-based segment number captured by the supplied rsyslog listener. Each complete Start, Interim-Update, or Stop is one accounting event. The worker uses `Event-Timestamp` and the RADIUS cumulative counters. The endpoint list follows these accounting events. Its initial population depends on which sessions have reported to your capture. Keep the selected file append-only. If you retest with a replacement file, use a new pilot database so an old checkpoint or previously imported usage cannot affect the result.
 
 ## 3. Run the read-only ISE preflight
 
@@ -182,7 +183,7 @@ uv run --locked --python 3.12 python -m bandwidth.cli ise-preflight --username '
    ```
 
 2. **Edit `.env` again.** Change the database name in `DATABASE_URL` to `bandwidth_ise_live_pilot` and set `ISE_MODE=live`. Keep `ACCOUNTING_SOURCE=cisco-ise-jsonl` and set `ACCOUNTING_FILE` to the absolute path of the fresh capture.
-3. Start `make dev` and run `make bootstrap` in another terminal for the new database. Register only the authorized pilot subscriber in the dashboard and assign a policy with the verified contract speeds. Generate accounting after registering that subscriber.
+3. Start `make dev` and run `make bootstrap` in another terminal for the new database. Generate accounting for the authorized pilot subscriber, then assign a policy with the verified contract speeds once the subscriber appears.
 4. Observe **NORMAL**, send usage to cross the quota, observe **LIMITED**, then reset the pilot allowance to return to **NORMAL**. Check the effective profile in ISE and the applied rates on the NAS after both transitions.
 5. If the pilot fails, stop the worker and restore the pilot authorization and session using your site's ISE procedure. Switch `ISE_MODE` back to `mock` before restarting local validation. The appliance retains the last applied authorization until it is restored.
 

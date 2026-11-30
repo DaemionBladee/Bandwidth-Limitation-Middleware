@@ -3,6 +3,8 @@ from functools import lru_cache
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+CISCO_ISE_ACCOUNTING = "cisco-ise-jsonl"
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
@@ -12,6 +14,7 @@ class Settings(BaseSettings):
     admin_api_token: str = ""
     accounting_source: str = "mock"
     accounting_file: str = ""
+    ise_endpoint_timeout_minutes: int = Field(default=90, ge=1, le=1440)
     ise_mode: str = "mock"
     ise_base_url: str = ""
     ise_username: str = ""

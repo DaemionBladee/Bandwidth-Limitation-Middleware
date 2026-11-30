@@ -3,6 +3,7 @@
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 
+from bandwidth.config import CISCO_ISE_ACCOUNTING
 from bandwidth.engine import assign
 from bandwidth.models import Audit, DefaultPlan, Policy, PolicyVersion, User
 from bandwidth.schemas import PolicySpec, UserCreate
@@ -89,7 +90,7 @@ def discover(db, measurements, source, now):
     names = {r.username for r in measurements}
     existing = set(db.scalars(select(User.username).where(User.username.in_(names))))
     missing = names - existing
-    if missing and not version:
+    if missing and not version and source != CISCO_ISE_ACCOUNTING:
         raise ValueError(
             f"Accounting user is not registered: {sorted(missing)[0]}; configure an enabled default plan or register the user"
         )

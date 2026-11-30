@@ -49,7 +49,7 @@ let policyPurpose = 'policy',
   defaultChoice = null,
   auditDay = null;
 let displayZone = storage.get('timezone') || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
-const pageDefaults = { subscribers: 25, policies: 6, audit: 10, admins: 10, history: 10 };
+const pageDefaults = { subscribers: 25, endpoints: 25, policies: 6, audit: 10, admins: 10, history: 10 };
 const pageSizes = Object.fromEntries(
   Object.entries(pageDefaults).map(([key, fallback]) => {
     const saved = Number(storage.get(`page-size.${key}`));
@@ -58,6 +58,7 @@ const pageSizes = Object.fromEntries(
 );
 const pageLists = {
   subscribers: { label: 'Subscribers', unit: 'subscribers', sizeKey: 'subscribers' },
+  endpoints: { label: 'Endpoints', unit: 'endpoints', sizeKey: 'endpoints' },
   policies: { label: 'Policies', unit: 'policies', sizeKey: 'policies' },
   audit: { label: 'Change history', unit: 'changes', sizeKey: 'audit' },
   admins: { label: 'Accounts', unit: 'accounts', sizeKey: 'admins' },
@@ -362,6 +363,7 @@ function renderPager(key) {
 function renderPagedList(key) {
   ({
     subscribers: renderUsers,
+    endpoints: renderEndpoints,
     policies: renderPolicies,
     audit: renderAudit,
     admins: renderAdmins,
@@ -452,10 +454,11 @@ async function enterApp() {
   connectStream();
 }
 function setTab(tab, push = true) {
-  if (!['overview', 'subscribers', 'policies', 'audit', 'admins'].includes(tab)) tab = 'overview';
+  if (!['overview', 'subscribers', 'endpoints', 'policies', 'audit', 'admins'].includes(tab)) tab = 'overview';
   if (tab === 'admins' && !isAdmin()) tab = 'overview';
   activeTab = tab;
   $('#overview-tab').hidden = !snapshot || !['overview', 'subscribers'].includes(tab);
+  $('#endpoints-tab').hidden = !snapshot || tab !== 'endpoints';
   $('#policies-tab').hidden = !snapshot || tab !== 'policies';
   $('#audit-tab').hidden = !snapshot || tab !== 'audit';
   $('#admins-tab').hidden = !snapshot || tab !== 'admins';
@@ -470,6 +473,7 @@ function setTab(tab, push = true) {
   const labels = {
     overview: ['Overview', 'Network overview', 'Track quota usage and enforcement across subscribers.'],
     subscribers: ['Subscribers', 'Subscribers', 'Search subscribers, assign policies, and review usage.'],
+    endpoints: ['Endpoints', 'Connected endpoints', 'Recent device sessions reported by Cisco ISE.'],
     policies: [
       'Policy library',
       'Policy library',
@@ -510,6 +514,7 @@ function applySnapshot(data) {
   setText('#accounting-mode', data.status.accounting_source.toUpperCase());
   $('#mock-usage').hidden = data.status.accounting_source !== 'mock';
   renderMetrics();
+  renderEndpoints();
   renderUsers();
   renderPolicies();
   renderDefaultPlan();
@@ -564,6 +569,33 @@ function renderMetrics() {
     ([label, count, , kind]) =>
       `<div><i class="legend-${kind}"></i><span>${label}</span><b>${count}</b></div>`,
   );
+}
+function renderEndpoints() {
+  const { enabled, devices, timeout_minutes: timeout } = snapshot.connected_endpoints;
+  setText('#stat-endpoints', enabled ? `${num(devices.length)} connected` : 'Set up ISE endpoints');
+  for (const selector of ['#nav-endpoint-count', '#endpoint-count']) {
+    $(selector).hidden = !enabled;
+    setText(selector, num(devices.length));
+  }
+  setText('#endpoint-window', enabled ? `Sessions expire after ${num(timeout)} minutes without an update.` : '');
+  $('#endpoint-setup').hidden = enabled;
+  $('#endpoint-empty').hidden = !enabled || devices.length > 0;
+  $('#endpoint-table').hidden = !devices.length;
+  $('[data-pagination="endpoints"]').hidden = !devices.length;
+  patchList(
+    $('#endpoint-rows'),
+    pageItems('endpoints', devices),
+    (device) => device.key,
+    (device) => `<tr>
+      <td>${esc(device.username)}</td>
+      <td>${esc(device.mac || '—')}</td>
+      <td>${esc(device.ipv4 || '—')}</td>
+      <td>${esc(device.ipv6 || '—')}</td>
+      <td><time datetime="${esc(device.observed_at)}">${date(device.observed_at)}</time></td>
+    </tr>`,
+    (device) => JSON.stringify([device, displayZone]),
+  );
+  renderPager('endpoints');
 }
 function filteredUsers() {
   const query = $('#subscriber-search').value.trim().toLowerCase();

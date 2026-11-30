@@ -17,6 +17,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
+from bandwidth.config import CISCO_ISE_ACCOUNTING
 from bandwidth.db import Base, utcnow
 
 
@@ -109,6 +110,11 @@ class AccountingRecord(Base):
     __table_args__ = (
         UniqueConstraint("source", "external_id"),
         Index("ix_accounting_session", "user_id", "source", "session_id", "observed_at", "external_id"),
+        Index(
+            "ix_ise_accounting_observed_at",
+            "observed_at",
+            postgresql_where=text(f"source = '{CISCO_ISE_ACCOUNTING}'"),
+        ),
         CheckConstraint("upload_bytes >= 0 AND download_bytes >= 0"),
     )
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)

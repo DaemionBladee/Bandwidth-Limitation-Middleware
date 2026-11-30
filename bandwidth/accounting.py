@@ -12,13 +12,13 @@ from typing import Protocol
 from sqlalchemy import select, tuple_
 from sqlalchemy.dialects.postgresql import insert
 
-from bandwidth.config import settings
+from bandwidth.config import CISCO_ISE_ACCOUNTING, settings
 from bandwidth.db import utcnow
 from bandwidth.defaults import discover
 from bandwidth.engine import effective_assignment, ensure_period, evaluate, lock_user, quota_window
 from bandwidth.ise_accounting import decode_envelope
 from bandwidth.models import AccountingRecord, Checkpoint, Inbox, Period, PolicyVersion, User
-from bandwidth.schemas import Measurement, PolicySpec
+from bandwidth.schemas import Measurement, PolicySpec, UserCreate
 
 log = logging.getLogger(__name__)
 
@@ -152,7 +152,7 @@ class CiscoISEAccounting(JSONLAccounting):
 
     def __init__(self, path):
         super().__init__(path)
-        self.name = "cisco-ise-jsonl"
+        self.name = CISCO_ISE_ACCOUNTING
 
     def read_record(self, line, checkpoint):
         try:
@@ -160,6 +160,7 @@ class CiscoISEAccounting(JSONLAccounting):
             if raw is None:
                 return None
             record = radius_measurement(raw)
+            UserCreate(username=record.username)
             if record.observed_at <= utcnow():
                 return record
         except (KeyError, TypeError, ValueError, OverflowError, OSError, RecursionError):
@@ -175,7 +176,7 @@ def source_adapter():
         return JSONLAccounting(config.accounting_file, config.accounting_source == "radius-jsonl")
     if config.accounting_source == "rsyslog-radius-jsonl" and config.accounting_file:
         return RsyslogAccounting(config.accounting_file)
-    if config.accounting_source == "cisco-ise-jsonl" and config.accounting_file:
+    if config.accounting_source == CISCO_ISE_ACCOUNTING and config.accounting_file:
         return CiscoISEAccounting(config.accounting_file)
     raise ValueError(
         "Configure ACCOUNTING_SOURCE=mock, jsonl, radius-jsonl, rsyslog-radius-jsonl, or cisco-ise-jsonl"

@@ -137,6 +137,9 @@
           ><button class="nav-item" data-tab="subscribers" aria-label="Subscribers" title="Subscribers">
             <svg><use href="#i-users" /></svg><span>Subscribers</span
             ><small id="nav-user-count">0</small></button
+          ><button class="nav-item" data-tab="endpoints" aria-label="Endpoints" title="Endpoints">
+            <svg><use href="#i-activity" /></svg><span>Endpoints</span
+            ><small id="nav-endpoint-count" hidden>0</small></button
           ><button class="nav-item" data-tab="policies" aria-label="Policy library" title="Policy library">
             <svg><use href="#i-layers" /></svg><span>Policy library</span></button
           ><button class="nav-item" data-tab="audit" aria-label="Change history" title="Change history">
@@ -214,8 +217,8 @@
                 </div>
                 <strong id="stat-users">0</strong>
                 <div class="stat-footer">
-                  <span id="stat-assigned" class="positive">0 assigned</span
-                  ><small>across your workspace</small>
+                  <span id="stat-assigned" class="positive">0 assigned</span>
+                  <a id="stat-endpoints" class="text-button" href="#endpoints">ISE endpoints</a>
                 </div>
               </article>
               <article class="stat">
@@ -414,6 +417,39 @@
                 </div>
               </section>
             </div>
+          </section>
+          <section id="endpoints-tab" class="panel" hidden aria-labelledby="endpoints-title">
+            <div class="panel-heading">
+              <div>
+                <h2 id="endpoints-title">Connected endpoints</h2>
+                <p id="endpoint-window"></p>
+              </div>
+              <span id="endpoint-count" class="count-badge" hidden>0</span>
+            </div>
+            <div id="endpoint-setup" class="panel-body" hidden>
+              <p>In <code>.env</code>, set <code>ACCOUNTING_SOURCE=cisco-ise-jsonl</code> and point
+                <code>ACCOUNTING_FILE</code> at the rsyslog <code>ise-raw.jsonl</code> capture. Restart
+                the middleware to start syncing endpoints.</p>
+            </div>
+            <div id="endpoint-empty" class="empty-state" hidden>
+              <h3>No connected endpoints reported</h3>
+              <p>Connect a device and wait for ISE to send a Start or Interim-Update.</p>
+            </div>
+            <div id="endpoint-table" class="table-scroll" role="region" aria-label="Connected endpoints" tabindex="0" hidden>
+              <table>
+                <thead>
+                  <tr>
+                    <th scope="col">Subscriber</th>
+                    <th scope="col">Client MAC</th>
+                    <th scope="col">IPv4</th>
+                    <th scope="col">IPv6</th>
+                    <th scope="col">Last reported</th>
+                  </tr>
+                </thead>
+                <tbody id="endpoint-rows"></tbody>
+              </table>
+            </div>
+            <div class="list-pagination" data-pagination="endpoints" hidden></div>
           </section>
           <section id="policies-tab" hidden>
             <div id="default-plan-card" class="default-plan-card panel"></div>

@@ -15,6 +15,7 @@ from sqlalchemy import func, select, text
 
 from bandwidth.accounts import account_views
 from bandwidth.auth import authenticate
+from bandwidth.config import CISCO_ISE_ACCOUNTING, settings
 from bandwidth.db import engine, transaction, utcnow
 from bandwidth.defaults import default_view
 from bandwidth.models import AccountingRecord, User
@@ -29,6 +30,56 @@ def validate_timezone(name):
         return ZoneInfo(name)
     except (ValueError, ZoneInfoNotFoundError) as exc:
         raise ValueError("Select a valid IANA timezone") from exc
+
+
+def connected_endpoints(db, now):
+    config = settings()
+    timeout = config.ise_endpoint_timeout_minutes
+    enabled = config.accounting_source == CISCO_ISE_ACCOUNTING
+    endpoints = {"enabled": enabled, "timeout_minutes": timeout, "devices": []}
+    if not enabled:
+        return endpoints
+
+    record = AccountingRecord
+    # Keep the latest event for each session before excluding Stops. Filtering
+    # Stops first would leave a disconnected session looking connected.
+    latest = (
+        select(record.id, record.user_id, record.session_id, record.observed_at, record.session_details)
+        .where(
+            record.source == CISCO_ISE_ACCOUNTING,
+            record.observed_at > now - timedelta(minutes=timeout),
+            record.observed_at <= now,
+            record.session_details.is_not(None),
+        )
+        .distinct(record.user_id, record.session_id)
+        .order_by(record.user_id, record.session_id, record.observed_at.desc(), record.external_id.desc())
+        .subquery()
+    )
+    rows = db.execute(
+        select(latest, User.username)
+        .join(User, User.id == latest.c.user_id)
+        .where(latest.c.session_details["status"].astext.in_(("Start", "Interim-Update")))
+        .order_by(latest.c.observed_at.desc(), latest.c.id.desc())
+    )
+    seen = set()
+    for row in rows:
+        details = row.session_details
+        mac = details.get("mac")
+        key = f"mac:{mac}" if mac else f"session:{row.user_id}:{row.session_id}"
+        if key in seen:
+            continue
+        seen.add(key)
+        endpoints["devices"].append(
+            {
+                "key": key,
+                "username": row.username,
+                "mac": mac,
+                "ipv4": details.get("ipv4"),
+                "ipv6": details.get("ipv6"),
+                "observed_at": row.observed_at,
+            }
+        )
+    return endpoints
 
 
 def dashboard_snapshot(timezone="UTC", now=None, *, principal=None):
@@ -59,6 +110,7 @@ def dashboard_snapshot(timezone="UTC", now=None, *, principal=None):
         return jsonable_encoder(
             {
                 "users": [user_view(db, row, now) for row in db.scalars(select(User).order_by(User.id))],
+                "connected_endpoints": connected_endpoints(db, now),
                 "policies": policy_views(db),
                 "status": status_view(db),
                 "audit": audit_views(db, include_accounts=bool(principal and principal.role == "admin")),

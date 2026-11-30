@@ -18,7 +18,7 @@ from bandwidth.auth import (
     require_permission,
     require_reader,
 )
-from bandwidth.config import settings
+from bandwidth.config import CISCO_ISE_ACCOUNTING, settings
 from bandwidth.dashboard import TIMEZONES, dashboard_snapshot, event_response
 from bandwidth.db import transaction, utcnow
 from bandwidth.defaults import default_view, lock_default, provisioning_version, register
@@ -484,7 +484,7 @@ def history(user_id: int, actor=ReaderOnly):
             raise HTTPException(404, "Subscriber not found")
         last_ise = db.scalar(
             select(AccountingRecord)
-            .where(AccountingRecord.user_id == user_id, AccountingRecord.source == "cisco-ise-jsonl")
+            .where(AccountingRecord.user_id == user_id, AccountingRecord.source == CISCO_ISE_ACCOUNTING)
             .order_by(AccountingRecord.observed_at.desc(), AccountingRecord.external_id.desc())
             .limit(1)
         )
