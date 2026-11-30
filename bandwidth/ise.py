@@ -122,7 +122,7 @@ def render(value, bindings):
     return value
 
 
-class LiveISE:
+class ISEConnection:
     name = "live"
 
     def __init__(self, config=None, transport=None):
@@ -141,10 +141,9 @@ class LiveISE:
         if not cfg.ise_contract_file or not cfg.ise_username or not cfg.ise_password:
             raise ISEError("Live ISE requires credentials and an operator-reviewed deployment contract")
         try:
-            self.contract = Contract.model_validate_json(Path(cfg.ise_contract_file).read_text())
             self.tls = ssl.create_default_context(cafile=cfg.ise_ca_bundle or None)
         except (OSError, ValueError) as exc:
-            raise ISEError("Invalid ISE contract or trusted CA configuration") from exc
+            raise ISEError("Invalid ISE trusted CA configuration") from exc
         self.transport = transport
 
     def client(self):
@@ -156,6 +155,15 @@ class LiveISE:
             follow_redirects=False,
             transport=self.transport,
         )
+
+
+class LiveISE(ISEConnection):
+    def __init__(self, config=None, transport=None):
+        super().__init__(config, transport)
+        try:
+            self.contract = Contract.model_validate_json(Path(self.config.ise_contract_file).read_text())
+        except (OSError, ValueError) as exc:
+            raise ISEError("Invalid ISE contract") from exc
 
     def check_version(self, client):
         response = client.get(self.contract.version_path)
@@ -234,10 +242,20 @@ class LiveISE:
             raise ISEError(f"ISE request or readback failed ({type(exc).__name__})") from exc
 
 
+def live_ise_adapter(config=None):
+    config = config or settings()
+    if config.ise_live_adapter == "cisco-ise-3.4":
+        from bandwidth.ise_native import CiscoISE34
+
+        return CiscoISE34(config)
+    return LiveISE(config)
+
+
 def ise_adapter():
-    mode = settings().ise_mode
+    config = settings()
+    mode = config.ise_mode
     if mode == "mock":
         return MockISE()
     if mode == "live":
-        return LiveISE()
+        return live_ise_adapter(config)
     raise ISEError("ISE_MODE must be mock or live")

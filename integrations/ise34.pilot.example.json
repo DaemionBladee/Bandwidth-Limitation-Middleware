@@ -1,0 +1,26 @@
+{
+  "version": "3.4.0.608",
+  "patch": 7,
+  "username": "PILOT_WIFI_USERNAME",
+  "mac": "REPLACE_WITH_PILOT_WIFI_MAC",
+  "nas_ip": "192.0.2.13",
+  "endpoint_id": "REPLACE_WITH_PILOT_ENDPOINT_UUID",
+  "psn_name": "ISE007",
+  "reauth_type": "REPLACE_WITH_VERIFIED_REAUTH_TYPE",
+  "profiles": [
+    {
+      "mode": "NORMAL",
+      "download_kbps": 20000,
+      "upload_kbps": 10000,
+      "profile": "REPLACE_WITH_NORMAL_AUTHORIZATION_PROFILE_NAME",
+      "group_id": "REPLACE_WITH_NORMAL_ENDPOINT_GROUP_UUID"
+    },
+    {
+      "mode": "LIMITED",
+      "download_kbps": 2000,
+      "upload_kbps": 1000,
+      "profile": "REPLACE_WITH_LIMITED_AUTHORIZATION_PROFILE_NAME",
+      "group_id": "REPLACE_WITH_LIMITED_ENDPOINT_GROUP_UUID"
+    }
+  ]
+}
