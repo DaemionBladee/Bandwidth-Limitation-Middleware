@@ -119,7 +119,7 @@ Keep `ISE_MODE=mock` and keep `ACCOUNTING_FILE` pointing to `accounting.jsonl`. 
    ISE_MODE=mock
    ```
 
-3. Start `make dev` to apply the migration and restart the worker. **Overview → Accounting input** should show **CISCO-ISE-JSONL**. The worker automatically creates a **Subscriber** when it sees a new username in a complete native event. An enabled default policy applies at first registration. Without a default, new subscribers appear as unassigned and accounting still imports.
+3. Start `make dev` to apply the migration and restart the worker. **Overview → Accounting input** should show **CISCO-ISE-JSONL**. The worker automatically creates a **Subscriber** when it sees a new username in a complete native event. An enabled default plan applies at first registration or the next accounting import for an unassigned ISE subscriber. The plan counts usage already recorded in its current quota period. Without a default, new subscribers appear as unassigned and accounting still imports.
 4. Open **Endpoints**. The worker checks the capture at startup and then at the worker interval (`WORKER_INTERVAL_SECONDS`, five seconds by default). A Start or Interim-Update adds the device with the client addresses reported by ISE. A Stop removes the session. A session also leaves the list after 90 minutes without an update by default. Set `ISE_ENDPOINT_TIMEOUT_MINUTES` in `.env` if needed and choose a value longer than the network device’s normal accounting interval.
 5. Open **Subscribers → History → Usage & resets** for the subscriber’s last ISE report and usage history. That history remains available after disconnect. Under **Overview → Accounting input**, watch for rejected lines or dropped incomplete messages.
 

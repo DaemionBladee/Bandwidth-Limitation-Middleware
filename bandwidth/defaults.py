@@ -1,11 +1,11 @@
-"""Default selection and first-registration provisioning, in the caller's transaction."""
+"""Default plan selection and automatic provisioning in the caller's transaction."""
 
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 
 from bandwidth.config import CISCO_ISE_ACCOUNTING
 from bandwidth.engine import assign
-from bandwidth.models import Audit, DefaultPlan, Policy, PolicyVersion, User
+from bandwidth.models import Assignment, Audit, DefaultPlan, Policy, PolicyVersion, User
 from bandwidth.schemas import PolicySpec, UserCreate
 
 
@@ -46,6 +46,25 @@ def provisioning_version(db):
     return version if version.spec["enabled"] else None
 
 
+def assign_default(db, user, actor, version, at):
+    spec = PolicySpec.model_validate(version.spec)
+    assign(db, user.id, version.id, True, "immediate", at)
+    db.add(
+        Audit(
+            actor=actor,
+            action="assignment.default",
+            entity=f"user:{user.id}",
+            after={
+                "username": user.username,
+                "policy_id": version.policy_id,
+                "policy_name": spec.name,
+                "quota_bytes": spec.quota_bytes,
+                "effective_from": at.isoformat(),
+            },
+        )
+    )
+
+
 def register(db, username, actor, at, version=None, discovered=False):
     username = UserCreate(username=username).username
     user_id = db.scalar(
@@ -66,22 +85,7 @@ def register(db, username, actor, at, version=None, discovered=False):
         )
     )
     if version:
-        spec = PolicySpec.model_validate(version.spec)
-        assign(db, user.id, version.id, True, "immediate", at)
-        db.add(
-            Audit(
-                actor=actor,
-                action="assignment.default",
-                entity=f"user:{user.id}",
-                after={
-                    "username": username,
-                    "policy_id": version.policy_id,
-                    "policy_name": spec.name,
-                    "quota_bytes": spec.quota_bytes,
-                    "effective_from": at.isoformat(),
-                },
-            )
-        )
+        assign_default(db, user, actor, version, at)
     return user, True
 
 
@@ -99,5 +103,28 @@ def discover(db, measurements, source, now):
         if row.observed_at > now:
             raise ValueError("Future accounting timestamps are not accepted")
         first_seen[row.username] = min(first_seen.get(row.username, row.observed_at), row.observed_at)
+    actor = f"accounting:{source}"
     for username in sorted(missing):
-        register(db, username, f"accounting:{source}", first_seen[username], version, discovered=True)
+        register(db, username, actor, first_seen[username], version, discovered=True)
+
+    # Acquire batch user locks in the same order as policy edits and reconciliation.
+    users = db.scalars(
+        select(User).where(User.username.in_(names)).order_by(User.id).with_for_update()
+    ).all()
+    if not version or source != CISCO_ISE_ACCOUNTING:
+        return
+
+    # Check assignments with the user locked. A disabled or scheduled assignment
+    # is still a deliberate plan choice.
+    configured = set(
+        db.scalars(
+            select(Assignment.user_id).where(
+                Assignment.user_id.in_([user.id for user in users]),
+                Assignment.cancelled.is_(False),
+                (Assignment.effective_until.is_(None)) | (Assignment.effective_until > now),
+            )
+        )
+    )
+    for user in users:
+        if user.id not in configured:
+            assign_default(db, user, actor, version, now)

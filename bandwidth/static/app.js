@@ -794,7 +794,7 @@ function renderPolicies() {
               : spec.period_type === 'custom'
                 ? `${date(spec.custom_start, spec.timezone)} → ${date(spec.custom_end, spec.timezone)}`
                 : 'Every day';
-      return `<article class="policy-card"><div class="card-top">${badge(spec.enabled ? 'ENABLED' : 'DISABLED', spec.enabled ? '' : 'neutral')}<small>Version ${policy.revision} · #${policy.id}</small></div><h3>${esc(spec.name)}</h3><div class="quota">${gb(spec.quota_bytes)}<small>/ ${esc(spec.period_type)}</small></div><div class="profile-row"><span><b></b>Normal ↓ / ↑</span><strong>${num(spec.normal_download_kbps / 1000)} / ${num(spec.normal_upload_kbps / 1000)} Mbps</strong></div><div class="profile-row limited"><span><b></b>Limited ↓ / ↑</span><strong>${num(spec.limited_download_kbps / 1000)} / ${num(spec.limited_upload_kbps / 1000)} Mbps</strong></div><p class="schedule">${icon('globe')}<span>${esc(spec.timezone)} · ${esc(spec.reset_time.slice(0, 5))}<br>${esc(schedule)}</span></p><div class="policy-card-actions"><button class="secondary" data-edit="${policy.id}" data-permission="policies.update">Edit policy ${icon('arrow-right')}</button>${snapshot.default_plan?.policy_id === policy.id ? badge('NEW SUBSCRIBER DEFAULT') : `<button class="text-button" data-use-default="${policy.id}" data-permission="${snapshot.default_plan?.configured ? 'default_plan.update' : 'default_plan.create'}">Use as default</button>`}</div></article>`;
+      return `<article class="policy-card"><div class="card-top">${badge(spec.enabled ? 'ENABLED' : 'DISABLED', spec.enabled ? '' : 'neutral')}<small>Version ${policy.revision} · #${policy.id}</small></div><h3>${esc(spec.name)}</h3><div class="quota">${gb(spec.quota_bytes)}<small>/ ${esc(spec.period_type)}</small></div><div class="profile-row"><span><b></b>Normal ↓ / ↑</span><strong>${num(spec.normal_download_kbps / 1000)} / ${num(spec.normal_upload_kbps / 1000)} Mbps</strong></div><div class="profile-row limited"><span><b></b>Limited ↓ / ↑</span><strong>${num(spec.limited_download_kbps / 1000)} / ${num(spec.limited_upload_kbps / 1000)} Mbps</strong></div><p class="schedule">${icon('globe')}<span>${esc(spec.timezone)} · ${esc(spec.reset_time.slice(0, 5))}<br>${esc(schedule)}</span></p><div class="policy-card-actions"><button class="secondary" data-edit="${policy.id}" data-permission="policies.update">Edit policy ${icon('arrow-right')}</button>${snapshot.default_plan?.policy_id === policy.id ? badge('DEFAULT PLAN') : `<button class="text-button" data-use-default="${policy.id}" data-permission="${snapshot.default_plan?.configured ? 'default_plan.update' : 'default_plan.create'}">Use as default</button>`}</div></article>`;
     },
     (policy) => JSON.stringify([policy, snapshot.default_plan?.policy_id]),
   );
@@ -878,7 +878,7 @@ const fieldNames = {
   download_bytes: 'Download used',
   next_reset: 'Next scheduled reset',
   reason: 'Reason',
-  default_status: 'Default for new subscribers',
+  default_status: 'Default plan',
   generation: 'Reconciliation attempt',
   role: 'Account role',
   permissions: 'Assigned permissions',
@@ -1032,7 +1032,7 @@ function renderAudit() {
         day = localDay(a.created_at);
       const affected = a.after?.affected_users;
       const context = a.action.startsWith('default_plan')
-        ? 'Applies to future subscribers. Existing allowances stay in place.'
+        ? 'Used for future automatic assignments.'
         : affected
           ? `${affected.length} assigned subscriber${affected.length === 1 ? '' : 's'} · ${auditValue('application', a.after.application)}`
           : a.after?.reason || '';
@@ -1057,7 +1057,7 @@ function renderAudit() {
 function renderDefaultPlan() {
   const plan = snapshot.default_plan,
     spec = plan?.spec;
-  const html = `<div class="default-plan-heading"><span class="default-plan-symbol">${icon('layers')}</span><div><h2>Default quota plan</h2><p>Automatically assign a quota to new subscribers.</p></div>${badge(spec ? (spec.enabled ? 'AUTOMATIC ASSIGNMENT ON' : 'AUTOMATIC ASSIGNMENT PAUSED') : 'NOT CONFIGURED', spec?.enabled ? '' : 'neutral')}</div>${spec ? `<div class="default-plan-values"><div><small>Plan</small><strong>${esc(spec.name)}</strong></div><div><small>Allowance</small><strong>${bytes(spec.quota_bytes)} <span>/ ${esc(spec.period_type)}</span></strong></div><div><small>Normal ↓ / ↑</small><strong>${num(spec.normal_download_kbps / 1000)} / ${num(spec.normal_upload_kbps / 1000)} Mbps</strong></div><div><small>Limited ↓ / ↑</small><strong>${num(spec.limited_download_kbps / 1000)} / ${num(spec.limited_upload_kbps / 1000)} Mbps</strong></div></div><p class="default-plan-schedule">${icon('globe')} ${esc(spec.timezone)} · ${esc(spec.reset_time.slice(0, 5))} · policy version ${plan.policy_revision}</p>` : '<p class="default-empty">Create a default plan, or choose “Use as default” on a policy below. New accounting identities can then be registered automatically.</p>'}<div class="default-plan-footer"><p>Applied at registration or first accounting record. Existing subscribers keep their assignments.</p><div>${spec ? '<button class="secondary" data-edit-default data-permission="default_plan.update">Edit default plan</button><button class="text-button danger-text" data-remove-default data-permission="default_plan.delete">Remove default</button>' : '<button class="primary" data-create-default data-permission="default_plan.create">' + icon('plus') + 'Create default plan</button>'}</div></div>`;
+  const html = `<div class="default-plan-heading"><span class="default-plan-symbol">${icon('layers')}</span><div><h2>Default quota plan</h2><p>Assign quota plans automatically.</p></div>${badge(spec ? (spec.enabled ? 'AUTOMATIC ASSIGNMENT ON' : 'AUTOMATIC ASSIGNMENT PAUSED') : 'NOT CONFIGURED', spec?.enabled ? '' : 'neutral')}</div>${spec ? `<div class="default-plan-values"><div><small>Plan</small><strong>${esc(spec.name)}</strong></div><div><small>Allowance</small><strong>${bytes(spec.quota_bytes)} <span>/ ${esc(spec.period_type)}</span></strong></div><div><small>Normal ↓ / ↑</small><strong>${num(spec.normal_download_kbps / 1000)} / ${num(spec.normal_upload_kbps / 1000)} Mbps</strong></div><div><small>Limited ↓ / ↑</small><strong>${num(spec.limited_download_kbps / 1000)} / ${num(spec.limited_upload_kbps / 1000)} Mbps</strong></div></div><p class="default-plan-schedule">${icon('globe')} ${esc(spec.timezone)} · ${esc(spec.reset_time.slice(0, 5))} · policy version ${plan.policy_revision}</p>` : '<p class="default-empty">Create a default plan, or choose “Use as default” on a policy below. New accounting identities can then be registered automatically.</p>'}<div class="default-plan-footer"><p>Applied at registration. Unassigned Cisco ISE subscribers enroll on their next accounting import.</p><div>${spec ? '<button class="secondary" data-edit-default data-permission="default_plan.update">Edit default plan</button><button class="text-button danger-text" data-remove-default data-permission="default_plan.delete">Remove default</button>' : '<button class="primary" data-create-default data-permission="default_plan.create">' + icon('plus') + 'Create default plan</button>'}</div></div>`;
   const card = $('#default-plan-card');
   if (card.dataset.signature !== html) {
     card.innerHTML = html;
@@ -1072,8 +1072,8 @@ function chooseDefault(policyId = null) {
   setText(
     '#default-choice-description',
     policyId
-      ? `New subscribers will receive ${policies.find((p) => p.id === policyId).spec.name}. This includes identities first discovered in the configured accounting feed.`
-      : 'Automatic assignment and first-seen accounting registration will stop. The policy stays in your library and existing subscribers keep their allowance.',
+      ? `New subscribers and unassigned Cisco ISE subscribers will receive ${policies.find((p) => p.id === policyId).spec.name}.`
+      : 'Removing the default stops automatic assignment. The policy and existing allowances stay available.',
   );
   setText('#default-choice-confirm', policyId ? 'Set default plan' : 'Remove default');
   openDialog('#default-choice-dialog');
@@ -1303,7 +1303,7 @@ function editPolicy(id, purpose = 'policy') {
   setText(
     '#policy-dialog-description',
     purpose === 'default'
-      ? 'Automatically give new subscribers their own allowance.'
+      ? 'Set the allowance for automatic enrollment.'
       : 'Define an allowance and the speeds that come with it.',
   );
   $('#default-plan-scope').hidden = purpose !== 'default';
@@ -1684,7 +1684,7 @@ formHandler('#default-choice-form', async () => {
   $('#default-choice-dialog').close();
   toast(
     choice.policyId
-      ? 'Default plan saved for new subscribers'
+      ? 'Default plan saved for automatic enrollment'
       : 'Default removed. Existing subscribers are unchanged.',
   );
   await syncSnapshot();

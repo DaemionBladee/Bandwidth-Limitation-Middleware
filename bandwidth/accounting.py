@@ -302,10 +302,6 @@ def ingest_batch(db, adapter=None, limit=250):
     checkpoint = db.scalar(select(Checkpoint).where(Checkpoint.source == adapter.name).with_for_update())
     records, cursor, batch_full = adapter.fetch(db, checkpoint.cursor, limit)
     discover(db, records, adapter.name, utcnow())
-    # A stable lock order prevents deadlocks between a multi-user batch and policy edits.
-    names = {r.username for r in records}
-    for user_id in db.scalars(select(User.id).where(User.username.in_(names)).order_by(User.id)):
-        lock_user(db, user_id)
     count = sum(ingest_record(db, adapter.name, record) for record in records)
     checkpoint.cursor, checkpoint.updated_at = cursor, utcnow()
     return count, batch_full
