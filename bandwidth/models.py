@@ -139,6 +139,15 @@ class Checkpoint(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class ISEEndpointSession(Base):
+    __tablename__ = "ise_endpoint_sessions"
+    username: Mapped[str] = mapped_column(String(200), primary_key=True)
+    session_id: Mapped[str] = mapped_column(String(250), primary_key=True)
+    observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    external_id: Mapped[str] = mapped_column(String(250))
+    session_details: Mapped[dict] = mapped_column(JSONB)
+
+
 class Inbox(Base):
     __tablename__ = "mock_accounting_inbox"
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)

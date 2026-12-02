@@ -7,27 +7,32 @@ from datetime import timedelta
 from sqlalchemy import select, update
 
 from bandwidth.accounting import ingest_batch
-from bandwidth.config import settings
+from bandwidth.config import CISCO_ISE_ACCOUNTING, settings
 from bandwidth.db import transaction, utcnow
+from bandwidth.endpoints import sync_endpoints
 from bandwidth.engine import evaluate, lock_user
 from bandwidth.ise import ise_adapter
 from bandwidth.models import EnforcementAttempt, EnforcementState, Job, User
 from bandwidth.queue import claim, enqueue
 
 log = logging.getLogger(__name__)
-PERIODIC = ("ingest", "evaluate", "rollover", "reconcile")
+PERIODIC = ("ise_endpoints", "ingest", "evaluate", "rollover", "reconcile")
 
 
 def schedule():
+    native_ise = settings().accounting_source == CISCO_ISE_ACCOUNTING
     with transaction() as db:
         for kind in PERIODIC:
+            if kind == "ise_endpoints" and not native_ise:
+                continue
             enqueue(db, kind, f"periodic:{kind}")
-        # Make a healthy, pending read job eligible on startup so configuration changes take effect.
+        # Make healthy, pending read jobs eligible immediately on startup.
         now = utcnow()
+        reads = ["periodic:ingest", "periodic:ise_endpoints"] if native_ise else ["periodic:ingest"]
         db.execute(
             update(Job)
             .where(
-                Job.dedupe_key == "periodic:ingest",
+                Job.dedupe_key.in_(reads),
                 Job.status == "pending",
                 Job.attempts == 0,
                 Job.available_at > now,
@@ -112,6 +117,9 @@ def process(claimed, adapter=None):
             interval = config.worker_interval_seconds
             if job.kind == "enforce":
                 enforce(db, job, adapter)
+            elif job.kind == "ise_endpoints":
+                if config.accounting_source == CISCO_ISE_ACCOUNTING and sync_endpoints(db, now):
+                    interval = 0
             elif job.kind == "ingest":
                 _, batch_full = ingest_batch(db)
                 # A full batch might have more unread lines, including when
@@ -129,7 +137,7 @@ def process(claimed, adapter=None):
                 job.available_at = utcnow() + timedelta(seconds=interval)
             job.lease_until, job.lease_token = None, None
     except Exception as exc:
-        # A failed transaction rolls back both accounting and its checkpoint.
+        # A failed file read rolls back the imported data and its checkpoint together.
         log.error("Job %s failed (%s)", job_id, type(exc).__name__)
         with transaction() as db:
             job = db.scalar(select(Job).where(Job.id == job_id).with_for_update())

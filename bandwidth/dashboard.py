@@ -18,7 +18,7 @@ from bandwidth.auth import authenticate
 from bandwidth.config import CISCO_ISE_ACCOUNTING, settings
 from bandwidth.db import engine, transaction, utcnow
 from bandwidth.defaults import default_view
-from bandwidth.models import AccountingRecord, User
+from bandwidth.models import AccountingRecord, ISEEndpointSession, User
 from bandwidth.permissions import PERMISSION_OPTIONS
 
 log = logging.getLogger(__name__)
@@ -41,20 +41,7 @@ def connected_endpoints(db, now):
         return endpoints
 
     record = AccountingRecord
-    # Keep the latest event for each session before excluding Stops. Filtering
-    # Stops first would leave a disconnected session looking connected.
-    latest = (
-        select(record.id, record.user_id, record.session_id, record.observed_at, record.session_details)
-        .where(
-            record.source == CISCO_ISE_ACCOUNTING,
-            record.observed_at > now - timedelta(minutes=timeout),
-            record.observed_at <= now,
-            record.session_details.is_not(None),
-        )
-        .distinct(record.user_id, record.session_id)
-        .order_by(record.user_id, record.session_id, record.observed_at.desc(), record.external_id.desc())
-        .subquery()
-    )
+    session = ISEEndpointSession
     usage = (
         select(
             func.sum(record.upload_bytes).label("upload_bytes"),
@@ -62,38 +49,42 @@ def connected_endpoints(db, now):
         )
         .where(
             record.source == CISCO_ISE_ACCOUNTING,
-            record.user_id == latest.c.user_id,
-            record.session_id == latest.c.session_id,
+            record.user_id == User.id,
+            record.session_id == session.session_id,
             record.observed_at <= now,
         )
-        .correlate(latest)
+        .correlate(session, User)
         .lateral()
     )
     rows = db.execute(
-        select(latest, User.username, usage)
-        .join(User, User.id == latest.c.user_id)
+        select(session, usage)
+        .outerjoin(User, User.username == session.username)
         .join(usage, true())
-        .where(latest.c.session_details["status"].astext.in_(("Start", "Interim-Update")))
-        .order_by(latest.c.observed_at.desc(), latest.c.id.desc())
+        .where(
+            session.observed_at > now - timedelta(minutes=timeout),
+            session.observed_at <= now,
+            session.session_details["status"].astext.in_(("Start", "Interim-Update")),
+        )
+        .order_by(session.observed_at.desc(), session.external_id.desc())
     )
     seen = set()
-    for row in rows:
-        details = row.session_details
+    for endpoint, upload, download in rows:
+        details = endpoint.session_details
         mac = details.get("mac")
-        key = f"mac:{mac}" if mac else f"session:{row.user_id}:{row.session_id}"
+        key = f"mac:{mac}" if mac else f"session:{endpoint.username}:{endpoint.session_id}"
         if key in seen:
             continue
         seen.add(key)
         endpoints["devices"].append(
             {
                 "key": key,
-                "username": row.username,
+                "username": endpoint.username,
                 "mac": mac,
                 "ipv4": details.get("ipv4"),
                 "ipv6": details.get("ipv6"),
-                "upload_bytes": int(row.upload_bytes or 0),
-                "download_bytes": int(row.download_bytes or 0),
-                "observed_at": row.observed_at,
+                "upload_bytes": int(upload or 0),
+                "download_bytes": int(download or 0),
+                "observed_at": endpoint.observed_at,
             }
         )
     return endpoints

@@ -40,14 +40,14 @@ class MockAccounting:
         return [Measurement.model_validate(r.record) for r in rows], checkpoint, len(rows) == limit
 
 
-def radius_measurement(raw):
+def radius_measurement(raw, *, require_counters=True):
     """NAS input = subscriber upload, NAS output = subscriber download; explicit event ID is required."""
     start = raw.get("Acct-Status-Type") in ("Start", 1, "1")
 
     def counter(name):
         # Start commonly has no counters. It can still discover the subscriber
         # immediately; missing interim/stop counters must never invent a reset.
-        if name not in raw and not start:
+        if name not in raw and not start and require_counters:
             raise ValueError(f"RADIUS accounting measurement is missing {name}")
         return int(raw.get(name, 0))
 
@@ -150,6 +150,7 @@ class RsyslogAccounting(JSONLAccounting):
 class CiscoISEAccounting(JSONLAccounting):
     # The raw syslog collector accepts 64 KiB messages before JSON escaping.
     max_line_bytes = 512 * 1024
+    require_counters = True
 
     def __init__(self, path):
         super().__init__(path)
@@ -160,7 +161,7 @@ class CiscoISEAccounting(JSONLAccounting):
             raw = decode_envelope(json.loads(line), checkpoint)
             if raw is None:
                 return None
-            record = radius_measurement(raw)
+            record = radius_measurement(raw, require_counters=self.require_counters)
             UserCreate(username=record.username)
             if record.observed_at <= utcnow():
                 return record

@@ -1138,6 +1138,7 @@ function deleteAccount(id) {
 }
 function renderWorkers() {
   const labels = {
+    ...(snapshot.connected_endpoints.enabled ? { ise_endpoints: ['Endpoint sync', 'activity'] } : {}),
     ingest: ['Accounting ingestion', 'database'],
     evaluate: ['Quota decisions', 'gauge'],
     rollover: ['Period rollover', 'reset'],
@@ -1167,7 +1168,7 @@ function renderWorkers() {
     (row) =>
       `<div class="job-row"><span class="job-icon">${icon(row.symbol)}</span><span>${row.label}</span>${badge(row.state, row.error ? 'danger' : 'neutral')}</div>`,
   );
-  setText('#worker-errors', snapshot.status.worker_errors.map((j) => `${j.kind}: ${j.error}`).join('\n'));
+  setText('#worker-errors', snapshot.status.worker_errors.map((j) => `${labels[j.kind]?.[0] || j.kind}: ${j.error}`).join('\n'));
 }
 function updateCountdowns() {
   $$('[data-countdown]').forEach((node) => {

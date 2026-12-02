@@ -120,14 +120,14 @@ Keep `ISE_MODE=mock` and keep `ACCOUNTING_FILE` pointing to `accounting.jsonl`. 
    ```
 
 3. Start `make dev` to apply the migration and restart the worker. **Overview → Accounting input** should show **CISCO-ISE-JSONL**. The worker automatically creates a **Subscriber** when it sees a new username in a complete native event. An enabled default policy applies at first registration. Without a default, new subscribers appear as unassigned and accounting still imports.
-4. Open **Endpoints** and connect a test device. A Start or Interim-Update adds it to the list with the client addresses reported by ISE. A Stop removes that session from the list. A session also leaves the list after 90 minutes without an update by default. Set `ISE_ENDPOINT_TIMEOUT_MINUTES` in `.env` if needed and choose a value longer than the network device’s normal accounting interval.
+4. Open **Endpoints**. The worker checks the capture at startup and then at the worker interval (`WORKER_INTERVAL_SECONDS`, five seconds by default). A Start or Interim-Update adds the device with the client addresses reported by ISE. A Stop removes the session. A session also leaves the list after 90 minutes without an update by default. Set `ISE_ENDPOINT_TIMEOUT_MINUTES` in `.env` if needed and choose a value longer than the network device’s normal accounting interval.
 5. Open **Subscribers → History → Usage & resets** for the subscriber’s last ISE report and usage history. That history remains available after disconnect. Under **Overview → Accounting input**, watch for rejected lines or dropped incomplete messages.
 
-**Read accounting every five minutes.** Add `ACCOUNTING_POLL_INTERVAL_SECONDS=300` to `.env` and restart
-the middleware. This sets the worker’s reading interval. Huawei and ISE still control when the source emits
-Interim-Updates. A new report can wait until the next scheduled read. Once the worker starts reading a backlog,
-it continues in bounded batches until it catches up. Other periodic worker jobs keep their existing interval.
-**Overview → Accounting input** shows the configured interval and last read.
+**Update usage every five minutes.** Set `ACCOUNTING_POLL_INTERVAL_SECONDS=300` in `.env` and restart
+the middleware. The worker imports transfer counters at startup and then every five minutes, including for
+**Endpoints → Session transfer**. Huawei and ISE control when Interim-Updates arrive in the capture.
+The worker processes any backlog in bounded batches. **Overview → Accounting input** shows the usage import
+interval and last read. See **Overview → Background activity → Endpoint sync** for the session reader’s status.
 
 **View usage without a policy.** **Endpoints → Session transfer** shows upload and download for the current
 reported session. **Subscribers → Usage** and the subscriber’s **History** show the last seven days of recorded
