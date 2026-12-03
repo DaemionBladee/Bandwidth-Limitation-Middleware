@@ -128,7 +128,7 @@ def evaluate(db, user_id, at=None):
         "period_id": period.id if period else None,
         "version_id": version.id,
     }
-    adapter = settings().ise_mode
+    adapter = settings().enforcement_adapter
     state = db.get(EnforcementState, user_id)
     if not state:
         state = EnforcementState(user_id=user_id, generation=1, desired=target, adapter=adapter)

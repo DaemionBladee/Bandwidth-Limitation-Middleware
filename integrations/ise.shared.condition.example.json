@@ -1,0 +1,30 @@
+{
+  "name": "MW-Quota-Limited-Users",
+  "description": "Managed by the bandwidth middleware",
+  "conditionType": "LibraryConditionOrBlock",
+  "isNegate": false,
+  "children": [
+    {
+      "conditionType": "ConditionAndBlock",
+      "isNegate": false,
+      "children": [
+        {
+          "conditionType": "ConditionAttributes",
+          "isNegate": false,
+          "dictionaryName": "Network Access",
+          "attributeName": "UserName",
+          "operator": "equals",
+          "attributeValue": "__mw_quota_no_match__"
+        },
+        {
+          "conditionType": "ConditionAttributes",
+          "isNegate": false,
+          "dictionaryName": "Network Access",
+          "attributeName": "UserName",
+          "operator": "notEquals",
+          "attributeValue": "__mw_quota_no_match__"
+        }
+      ]
+    }
+  ]
+}

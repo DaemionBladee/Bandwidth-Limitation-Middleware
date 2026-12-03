@@ -159,7 +159,7 @@ def run_once(adapter=None):
 def main():
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     schedule()
-    log.info("Bandwidth worker running; ISE adapter=%s", settings().ise_mode)
+    log.info("Bandwidth worker running; ISE adapter=%s", settings().enforcement_adapter)
     while True:
         if not run_once():
             time.sleep(0.5)

@@ -4,6 +4,7 @@ from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 CISCO_ISE_ACCOUNTING = "cisco-ise-jsonl"
+CISCO_ISE_SHARED = "cisco-ise-shared"
 ISE_ENDPOINTS_CHECKPOINT = "cisco-ise-endpoints"
 MAX_ISE_ENDPOINT_TIMEOUT_MINUTES = 1440
 
@@ -19,6 +20,7 @@ class Settings(BaseSettings):
     accounting_poll_interval_seconds: int | None = Field(default=None, ge=1, le=3600)
     ise_endpoint_timeout_minutes: int = Field(default=90, ge=1, le=MAX_ISE_ENDPOINT_TIMEOUT_MINUTES)
     ise_mode: str = "mock"
+    ise_live_adapter: str = "contract"
     ise_base_url: str = ""
     ise_username: str = ""
     ise_password: str = ""
@@ -31,6 +33,12 @@ class Settings(BaseSettings):
     @property
     def accounting_poll_seconds(self) -> int:
         return self.accounting_poll_interval_seconds or self.worker_interval_seconds
+
+    @property
+    def enforcement_adapter(self) -> str:
+        if self.ise_mode == "live" and self.ise_live_adapter == CISCO_ISE_SHARED:
+            return CISCO_ISE_SHARED
+        return self.ise_mode
 
 
 @lru_cache

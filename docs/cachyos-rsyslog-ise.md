@@ -140,6 +140,9 @@ When a reboot changes the filesystem device number, the Cisco ISE readers can re
 
 ## 3. Run the read-only ISE preflight
 
+For Cisco ISE 3.4 Wi-Fi quota enforcement with one shared Limited profile, use the
+[shared quota pilot](cachyos-ise-shared-quota.md). The generic JSON contract below applies to other integrations.
+
 Keep `ISE_MODE=mock`. The preflight uses GET requests to verify HTTPS, the version response, and session readback. The update and Change of Authorization (CoA) are exercised in Test 4.
 
 ### Edit your local ISE contract

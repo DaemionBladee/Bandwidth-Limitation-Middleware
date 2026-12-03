@@ -8,7 +8,7 @@ from urllib.parse import quote, urlsplit
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from bandwidth.config import settings
+from bandwidth.config import CISCO_ISE_SHARED, settings
 from bandwidth.models import MockISEState
 
 
@@ -122,9 +122,7 @@ def render(value, bindings):
     return value
 
 
-class LiveISE:
-    name = "live"
-
+class ISEConnection:
     def __init__(self, config=None, transport=None):
         self.config = config or settings()
         cfg = self.config
@@ -141,7 +139,6 @@ class LiveISE:
         if not cfg.ise_contract_file or not cfg.ise_username or not cfg.ise_password:
             raise ISEError("Live ISE requires credentials and an operator-reviewed deployment contract")
         try:
-            self.contract = Contract.model_validate_json(Path(cfg.ise_contract_file).read_text())
             self.tls = ssl.create_default_context(cafile=cfg.ise_ca_bundle or None)
         except (OSError, ValueError) as exc:
             raise ISEError("Invalid ISE contract or trusted CA configuration") from exc
@@ -156,6 +153,17 @@ class LiveISE:
             follow_redirects=False,
             transport=self.transport,
         )
+
+
+class LiveISE(ISEConnection):
+    name = "live"
+
+    def __init__(self, config=None, transport=None):
+        super().__init__(config, transport)
+        try:
+            self.contract = Contract.model_validate_json(Path(self.config.ise_contract_file).read_text())
+        except (OSError, ValueError) as exc:
+            raise ISEError("Invalid ISE contract or trusted CA configuration") from exc
 
     def check_version(self, client):
         response = client.get(self.contract.version_path)
@@ -234,10 +242,21 @@ class LiveISE:
             raise ISEError(f"ISE request or readback failed ({type(exc).__name__})") from exc
 
 
+def live_ise_adapter():
+    adapter = settings().ise_live_adapter
+    if adapter == "contract":
+        return LiveISE()
+    if adapter == CISCO_ISE_SHARED:
+        from bandwidth.ise_shared import SharedISE
+
+        return SharedISE()
+    raise ISEError("ISE_LIVE_ADAPTER must be contract or cisco-ise-shared")
+
+
 def ise_adapter():
     mode = settings().ise_mode
     if mode == "mock":
         return MockISE()
     if mode == "live":
-        return LiveISE()
+        return live_ise_adapter()
     raise ISEError("ISE_MODE must be mock or live")
