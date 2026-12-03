@@ -245,10 +245,37 @@ def latest_version(db, policy_id):
 
 
 def policy_views(db):
+    references = dict(db.execute(policy_references(utcnow())).all())
     return [
-        {"id": row.id, "revision": (version := latest_version(db, row.id)).revision, "spec": version.spec}
-        for row in db.scalars(select(Policy).order_by(Policy.id))
+        {
+            "id": row.id,
+            "revision": (version := latest_version(db, row.id)).revision,
+            "spec": version.spec,
+            "assigned_subscribers": references.get(row.id, 0),
+        }
+        for row in db.scalars(select(Policy).where(Policy.archived_at.is_(None)).order_by(Policy.id))
     ]
+
+
+def policy_references(now):
+    return (
+        select(PolicyVersion.policy_id, func.count(Assignment.user_id.distinct()))
+        .join(Assignment, Assignment.version_id == PolicyVersion.id)
+        .where(
+            Assignment.cancelled.is_(False),
+            (Assignment.effective_until.is_(None)) | (Assignment.effective_until > now),
+        )
+        .group_by(PolicyVersion.policy_id)
+    )
+
+
+def lock_library_policy(db, policy_id):
+    policy = db.scalar(
+        select(Policy).where(Policy.id == policy_id, Policy.archived_at.is_(None)).with_for_update()
+    )
+    if not policy:
+        raise HTTPException(404, "Policy not found")
+    return policy
 
 
 @app.get("/api/policies")
@@ -332,9 +359,7 @@ def save_default(db, body, actor, create=False):
         raise HTTPException(409, "The default plan changed; review the latest version")
     before = default_view(db)
     if body.policy_id:
-        policy = db.scalar(select(Policy).where(Policy.id == body.policy_id).with_for_update())
-        if not policy:
-            raise HTTPException(404, "Policy not found")
+        policy = lock_library_policy(db, body.policy_id)
         latest_version(db, policy.id)
     elif create:
         validate_plan_anc(body.spec)
@@ -343,7 +368,7 @@ def save_default(db, body, actor, create=False):
         db.flush()
         db.add(PolicyVersion(policy_id=policy.id, revision=1, spec=body.spec.model_dump(mode="json")))
     else:
-        policy = db.scalar(select(Policy).where(Policy.id == row.policy_id).with_for_update())
+        policy = lock_library_policy(db, row.policy_id)
         version = latest_version(db, policy.id)
         validate_plan_anc(body.spec, version.spec)
         policy.name = body.spec.name
@@ -394,9 +419,7 @@ def edit_policy(policy_id: int, body: PolicyEdit, actor=Depends(require_permissi
     now = utcnow()
     with transaction() as db:
         default = lock_default(db)
-        policy = db.scalar(select(Policy).where(Policy.id == policy_id).with_for_update())
-        if not policy:
-            raise HTTPException(404, "Policy not found")
+        policy = lock_library_policy(db, policy_id)
         old = latest_version(db, policy_id)
         if body.expected_revision != old.revision:
             raise HTTPException(409, "Policy revision changed; reload before editing")
@@ -436,6 +459,26 @@ def edit_policy(policy_id: int, body: PolicyEdit, actor=Depends(require_permissi
         return {"id": policy_id, "revision": new.revision, "affected_users": ids}
 
 
+@app.delete("/api/policies/{policy_id}", status_code=204)
+def remove_policy(
+    policy_id: int, expected_revision: int = Query(ge=1), actor=Depends(require_permission("policies.delete"))
+):
+    with transaction() as db:
+        default = lock_default(db)
+        policy = lock_library_policy(db, policy_id)
+        version = latest_version(db, policy_id)
+        if version.revision != expected_revision:
+            raise HTTPException(409, "The policy changed. Review the latest version before removing it.")
+        if default.policy_id == policy_id:
+            raise HTTPException(409, "Choose another default plan or remove the default before removing this policy.")
+        now = utcnow()
+        references = db.execute(policy_references(now).where(PolicyVersion.policy_id == policy_id)).first()
+        if references:
+            raise HTTPException(409, "Reassign subscribers with current or scheduled use before removing this policy.")
+        policy.archived_at = now
+        audit(db, actor, "policy.delete", f"policy:{policy_id}", before=version.spec)
+
+
 @app.post("/api/users", status_code=201)
 def create_user(body: UserCreate, actor=Depends(require_permission("subscribers.create"))):
     with transaction() as db:
@@ -450,8 +493,7 @@ def create_user(body: UserCreate, actor=Depends(require_permission("subscribers.
 def assignment(user_id: int, body: AssignmentInput, actor=Depends(require_permission("assignments.update"))):
     with transaction() as db:
         # Lock policy before user, consistently with policy edits.
-        if not db.scalar(select(Policy).where(Policy.id == body.policy_id).with_for_update()):
-            raise HTTPException(404, "Policy not found")
+        lock_library_policy(db, body.policy_id)
         if not db.get(User, user_id):
             raise HTTPException(404, "User not found")
         row = assign(db, user_id, latest_version(db, body.policy_id).id, body.enabled, body.application)

@@ -47,6 +47,7 @@ let resetRequest = null,
   menuAnchor = null;
 let policyPurpose = 'policy',
   defaultChoice = null,
+  policyToRemove = null,
   auditDay = null;
 let displayZone = storage.get('timezone') || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
 const pageDefaults = { subscribers: 25, endpoints: 25, policies: 6, audit: 10, admins: 10, history: 10 };
@@ -161,7 +162,10 @@ function setText(selector, value) {
 const isAdmin = () => accountAccess?.role === 'admin';
 const can = (permission) => isAdmin() || Boolean(accountAccess?.permissions?.includes(permission));
 function applyAccess() {
-  $$('[data-permission]').forEach((node) => (node.hidden = !can(node.dataset.permission)));
+  $$('[data-permission]').forEach((node) => {
+    const context = node.dataset.pageAction;
+    node.hidden = !can(node.dataset.permission) || Boolean(context && !context.split(' ').includes(activeTab));
+  });
   $$('[data-admin-only]').forEach((node) => (node.hidden = !isAdmin()));
   for (const selector of ['#new-user', '#new-policy', '#preferences']) {
     $(selector).disabled = !snapshot;
@@ -196,6 +200,7 @@ function applyAccess() {
     '#usage-dialog': can('accounting.submit'),
     '#admin-dialog': isAdmin(),
     '#account-delete-dialog': isAdmin(),
+    '#policy-remove-dialog': can('policies.delete'),
     '#default-choice-dialog': can(
       defaultChoice?.policyId
         ? defaultChoice.configured
@@ -265,7 +270,7 @@ async function api(path, options = {}) {
     error.status = response.status;
     throw error;
   }
-  return response.json();
+  return response.status === 204 ? null : response.json();
 }
 function formHandler(selector, handler) {
   $(selector).addEventListener('submit', async (event) => {
@@ -487,6 +492,7 @@ function setTab(tab, push = true) {
   setText('#breadcrumb', labels[tab][0]);
   setText('#page-title', labels[tab][1]);
   setText('#page-description', labels[tab][2]);
+  applyAccess();
   if (push && location.hash !== `#${tab}`) history.pushState(null, '', `#${tab}`);
 }
 function applySnapshot(data) {
@@ -552,10 +558,10 @@ function renderMetrics() {
   setText('#stat-pending', users.filter(hasAttention).length);
   setText('#stat-failed', `${users.filter((u) => u.ise?.status === 'failed').length} failed`);
   const groups = [
-    ['Normal', users.filter((u) => isNormal(u) && !hasAttention(u)).length, '#28a592', 'normal'],
-    ['Limited', users.filter((u) => isLimited(u) && !hasAttention(u)).length, '#dda44f', 'limited'],
-    ['Pending / failed', users.filter(hasAttention).length, '#8c86c7', 'pending'],
-    ['Unassigned', users.filter((u) => !u.ise).length, '#ccd6df', 'unassigned'],
+    ['Normal', users.filter((u) => isNormal(u) && !hasAttention(u)).length, 'var(--chart-download)', 'normal'],
+    ['Limited', users.filter((u) => isLimited(u) && !hasAttention(u)).length, 'var(--amber)', 'limited'],
+    ['Pending / failed', users.filter(hasAttention).length, 'var(--violet)', 'pending'],
+    ['Unassigned', users.filter((u) => !u.ise).length, 'var(--chart-unassigned)', 'unassigned'],
   ];
   let cursor = 0;
   const gradient = groups
@@ -752,6 +758,7 @@ function renderTraffic() {
   setText('#traffic-total', bytes(total));
   setText('#chart-zone', displayZone);
   $('#traffic-empty').hidden = total > 0;
+  $('#traffic-bars').hidden = total === 0;
   $$('[data-chart]').forEach((button) => {
     button.classList.toggle('active', button.dataset.chart === chartMode);
     button.setAttribute('aria-pressed', button.dataset.chart === chartMode);
@@ -794,7 +801,9 @@ function renderTraffic() {
 }
 function renderPolicies() {
   const query = $('#policy-search').value.trim().toLowerCase(),
-    list = policies.filter((p) => `${p.spec.name} ${p.spec.timezone}`.toLowerCase().includes(query));
+    list = policies.filter(({ spec }) =>
+      [spec.name, spec.timezone, spec.anc_policy_name].join(' ').toLowerCase().includes(query),
+    );
   setText('#policy-count', `${policies.length} ${policies.length === 1 ? 'policy' : 'policies'}`);
   patchList(
     $('#policy-grid'),
@@ -812,19 +821,45 @@ function renderPolicies() {
               : spec.period_type === 'custom'
                 ? `${date(spec.custom_start, spec.timezone)} → ${date(spec.custom_end, spec.timezone)}`
                 : 'Every day';
-      return `<article class="policy-card"><div class="card-top">${badge(spec.enabled ? 'ENABLED' : 'DISABLED', spec.enabled ? '' : 'neutral')}<small>Version ${policy.revision} · #${policy.id}</small></div><h3>${esc(spec.name)}</h3><div class="quota">${gb(spec.quota_bytes)}<small>/ ${esc(spec.period_type)}</small></div>${usesANC(spec) ? `<div class="profile-row limited"><span><b></b>ANC policy</span><strong>${esc(spec.anc_policy_name || "Default ANC policy")}</strong></div>` : `<div class="profile-row"><span><b></b>Normal ↓ / ↑</span><strong>${num(spec.normal_download_kbps / 1000)} / ${num(spec.normal_upload_kbps / 1000)} Mbps</strong></div><div class="profile-row limited"><span><b></b>Limited ↓ / ↑</span><strong>${num(spec.limited_download_kbps / 1000)} / ${num(spec.limited_upload_kbps / 1000)} Mbps</strong></div>`}<p class="schedule">${icon('globe')}<span>${esc(spec.timezone)} · ${esc(spec.reset_time.slice(0, 5))}<br>${esc(schedule)}</span></p><div class="policy-card-actions"><button class="secondary" data-edit="${policy.id}" data-permission="policies.update">Edit policy ${icon('arrow-right')}</button>${snapshot.default_plan?.policy_id === policy.id ? badge('DEFAULT PLAN') : `<button class="text-button" data-use-default="${policy.id}" data-permission="${snapshot.default_plan?.configured ? 'default_plan.update' : 'default_plan.create'}">Use as default</button>`}</div></article>`;
+      const isDefault = snapshot.default_plan?.policy_id === policy.id;
+      const profiles = usesANC(spec)
+        ? `<div class="profile-row"><span>ANC policy</span><strong>${esc(spec.anc_policy_name || 'Default ANC policy')}</strong></div>`
+        : `<div class="profile-row"><span>Normal ↓ / ↑</span><strong>${num(spec.normal_download_kbps / 1000)} / ${num(spec.normal_upload_kbps / 1000)} Mbps</strong></div>
+           <div class="profile-row limited"><span>Limited ↓ / ↑</span><strong>${num(spec.limited_download_kbps / 1000)} / ${num(spec.limited_upload_kbps / 1000)} Mbps</strong></div>`;
+      const subscribers = policy.assigned_subscribers;
+      return `<article class="policy-card" aria-labelledby="policy-name-${policy.id}">
+        <div class="card-top"><span class="policy-symbol">${icon('layers')}</span>
+          <div class="policy-status">
+            ${isDefault ? badge('Default', 'neutral') : ''}
+            ${badge(spec.enabled ? 'Enabled' : 'Disabled', spec.enabled ? '' : 'neutral')}
+          </div>
+        </div>
+        <h3 id="policy-name-${policy.id}">${esc(spec.name)}</h3>
+        <div class="quota">${gb(spec.quota_bytes)} <small>/ ${esc(spec.period_type)}</small></div>
+        <div class="policy-details">${profiles}
+          <div class="profile-row"><span>Assignments</span><strong>${num(subscribers)} ${subscribers === 1 ? 'subscriber' : 'subscribers'}</strong></div>
+        </div>
+        <p class="schedule">${icon('globe')}<span>${esc(schedule)} · ${esc(spec.reset_time.slice(0, 5))}<br>${esc(spec.timezone)}</span></p>
+        <div class="policy-card-actions">
+          <button class="secondary" data-edit="${policy.id}" data-permission="policies.update">Edit policy</button>
+          ${isDefault ? '' : `<button class="text-button" data-use-default="${policy.id}" data-permission="${snapshot.default_plan?.configured ? 'default_plan.update' : 'default_plan.create'}">Use as default</button>`}
+          <button class="icon-button policy-remove" data-remove-policy="${policy.id}" data-permission="policies.delete"
+            title="Remove policy" aria-label="Remove ${esc(spec.name)}">${icon('trash')}</button>
+        </div>
+      </article>`;
     },
     (policy) => JSON.stringify([policy, snapshot.default_plan?.policy_id, usesANC(policy.spec)]),
   );
   renderPager('policies');
   if (!list.length)
     $('#policy-grid').innerHTML =
-      `<div class="empty-state"><span class="empty-icon">${icon('layers')}</span><h3>${policies.length ? 'No matching quota plans' : can('policies.create') ? 'Create your first quota plan' : 'No quota plans yet'}</h3><p>${policies.length ? 'Try a different plan name or timezone.' : usesANC() ? 'Choose an existing ISE ANC policy and set its allowance and reset schedule.' : 'Define a quota, speed profiles, and a reset schedule.'}</p><button class="secondary" data-new-policy data-permission="policies.create">New quota plan</button></div>`;
+      `<div class="empty-state"><span class="empty-icon">${icon('layers')}</span><h3>${policies.length ? 'No matching quota plans' : can('policies.create') ? 'Create your first quota plan' : 'No quota plans yet'}</h3><p>${policies.length ? 'Try a different plan name, timezone, or ANC policy.' : usesANC() ? 'Choose an existing ISE ANC policy and set its allowance and reset schedule.' : 'Define a quota, speed profiles, and a reset schedule.'}</p>${policies.length ? '' : '<button class="secondary" data-new-policy data-permission="policies.create">New quota plan</button>'}</div>`;
   applyAccess();
 }
 const actionNames = {
   'policy.create': 'Policy created',
   'policy.edit': 'Policy updated',
+  'policy.delete': 'Policy removed',
   'user.create': 'Subscriber added',
   'user.discover': 'Subscriber discovered',
   'assignment.change': 'Assignment changed',
@@ -1096,6 +1131,23 @@ function chooseDefault(policyId = null) {
   );
   setText('#default-choice-confirm', policyId ? 'Set default plan' : 'Remove default');
   openDialog('#default-choice-dialog');
+}
+function confirmPolicyRemoval(policyId) {
+  policyToRemove = policies.find((policy) => policy.id === policyId);
+  if (!policyToRemove || !can('policies.delete')) return;
+  const { spec, assigned_subscribers: subscribers } = policyToRemove;
+  const blocker = snapshot.default_plan?.policy_id === policyId
+    ? 'Choose another default plan or remove the default first.'
+    : subscribers > 0
+      ? 'Reassign subscribers with current or scheduled use of this policy before removing it.'
+      : '';
+  setText('#policy-remove-title', blocker ? 'Policy in use' : 'Remove policy?');
+  setText('#policy-remove-description', blocker
+    ? `“${spec.name}” is in use. ${blocker}`
+    : `Remove “${spec.name}” from the library? Usage and change history will be kept.${usesANC(spec) ? ' Its ANC policy stays available in Cisco ISE.' : ''}`);
+  setText('#policy-remove-cancel', blocker ? 'Close' : 'Cancel');
+  $('#policy-remove-confirm').hidden = Boolean(blocker);
+  openDialog('#policy-remove-dialog');
 }
 function renderAdmins() {
   const accounts = snapshot.admins || [],
@@ -1582,8 +1634,10 @@ function renderHistory() {
 function setTheme(theme) {
   document.documentElement.dataset.theme = theme;
   storage.set('theme', theme);
-  $('#theme-toggle').innerHTML = icon(theme === 'dark' ? 'sun' : 'moon');
-  $('#theme-toggle').setAttribute('aria-label', `Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`);
+  $$('[data-theme-toggle]').forEach((button) => {
+    button.innerHTML = icon(theme === 'dark' ? 'sun' : 'moon');
+    button.setAttribute('aria-label', `Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`);
+  });
 }
 setTheme(storage.get('theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
 formHandler('#login-form', async (form) => {
@@ -1746,6 +1800,14 @@ formHandler('#default-choice-form', async () => {
   );
   await syncSnapshot();
 });
+formHandler('#policy-remove-form', async () => {
+  const { id, revision } = policyToRemove;
+  await api(`/policies/${id}?expected_revision=${revision}`, { method: 'DELETE' });
+  $('#policy-remove-dialog').close();
+  toast('Policy removed from the library');
+  await syncSnapshot();
+  $('#policy-search').focus();
+});
 formHandler('#admin-form', async (form) => {
   const editing = Boolean(form.account_id.value),
     body = {
@@ -1865,9 +1927,9 @@ $('#preferences').addEventListener('click', () => {
   openDialog('#preferences-dialog');
   updateClock();
 });
-$('#theme-toggle').addEventListener('click', () =>
-  setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'),
-);
+$$('[data-theme-toggle]').forEach((button) => {
+  button.addEventListener('click', () => setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'));
+});
 $('#new-policy').addEventListener('click', () => editPolicy(null));
 $('#new-user').addEventListener('click', newUser);
 $('#empty-add-user').addEventListener('click', newUser);
@@ -1940,6 +2002,7 @@ document.addEventListener('click', (event) => {
   if (button.hasAttribute('data-edit-default')) editPolicy(snapshot.default_plan.policy_id, 'default');
   if (button.hasAttribute('data-remove-default')) chooseDefault();
   if (button.dataset.useDefault) chooseDefault(Number(button.dataset.useDefault));
+  if (button.dataset.removePolicy) confirmPolicyRemoval(Number(button.dataset.removePolicy));
   if (button.dataset.auditDay) {
     auditDay = auditDay === button.dataset.auditDay ? null : button.dataset.auditDay;
     listPages.audit = 1;

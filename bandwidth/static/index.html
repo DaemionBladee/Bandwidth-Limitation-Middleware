@@ -90,6 +90,9 @@
         </symbol>
         <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6" /></symbol>
         <symbol id="i-alert" viewBox="0 0 24 24"><path d="m12 3 10 18H2ZM12 9v5m0 3v1" /></symbol>
+        <symbol id="i-trash" viewBox="0 0 24 24">
+          <path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7" />
+        </symbol>
       </defs>
     </svg>
 
@@ -98,6 +101,9 @@
         <div class="login-brand">
           <span class="brand-icon" aria-hidden="true">b<span>e</span></span>
           <span>Bandwidth Engine</span>
+          <button type="button" class="icon-button" data-theme-toggle aria-label="Switch to dark theme">
+            <svg aria-hidden="true"><use href="#i-moon" /></svg>
+          </button>
         </div>
         <h1>Sign in</h1>
         <label
@@ -168,7 +174,7 @@
             ><button id="preferences" disabled class="zone-button" aria-label="Display preferences">
               <svg><use href="#i-globe" /></svg><span id="display-zone-label">UTC</span
               ><svg class="small-icon"><use href="#i-chevron-down" /></svg></button
-            ><button id="theme-toggle" class="icon-button" aria-label="Switch to dark theme">
+            ><button id="theme-toggle" class="icon-button" data-theme-toggle aria-label="Switch to dark theme">
               <svg><use href="#i-moon" /></svg>
             </button>
           </div>
@@ -180,9 +186,9 @@
               <p id="page-description" class="muted">Track quota usage and enforcement across subscribers.</p>
             </div>
             <div class="actions">
-              <button id="new-user" disabled data-permission="subscribers.create" class="secondary">
+              <button id="new-user" disabled data-permission="subscribers.create" data-page-action="overview subscribers" class="secondary">
                 <svg><use href="#i-user-plus" /></svg>Add subscriber</button
-              ><button id="new-policy" disabled data-permission="policies.create" class="primary">
+              ><button id="new-policy" disabled data-permission="policies.create" data-page-action="overview policies" class="primary">
                 <svg><use href="#i-plus" /></svg>New quota plan
               </button>
             </div>
@@ -422,7 +428,7 @@
           <section id="endpoints-tab" class="panel" hidden aria-labelledby="endpoints-title">
             <div class="panel-heading">
               <div>
-                <h2 id="endpoints-title">Connected endpoints</h2>
+                <h2 id="endpoints-title">Recent sessions</h2>
                 <p id="endpoint-window"></p>
               </div>
               <span id="endpoint-count" class="count-badge" hidden>0</span>
@@ -1016,6 +1022,29 @@
         <div class="dialog-footer">
           <button type="button" class="secondary close-dialog">Cancel</button
           ><button type="submit" class="primary" id="default-choice-confirm">Confirm change</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog
+      id="policy-remove-dialog"
+      class="form-dialog small-dialog"
+      aria-labelledby="policy-remove-title"
+      aria-describedby="policy-remove-description"
+    >
+      <form id="policy-remove-form">
+        <div class="dialog-heading">
+          <h2 id="policy-remove-title">Remove policy</h2>
+          <button type="button" class="icon-button close-dialog" aria-label="Close policy removal">
+            <svg aria-hidden="true"><use href="#i-close" /></svg>
+          </button>
+        </div>
+        <div class="dialog-body">
+          <p id="policy-remove-description"></p>
+          <p class="error form-error" role="alert"></p>
+        </div>
+        <div class="dialog-footer">
+          <button type="button" class="secondary close-dialog" id="policy-remove-cancel" autofocus>Cancel</button>
+          <button type="submit" class="primary danger-button" id="policy-remove-confirm">Remove policy</button>
         </div>
       </form>
     </dialog>

@@ -6,6 +6,7 @@ Permission = Literal[
     "read",
     "policies.create",
     "policies.update",
+    "policies.delete",
     "default_plan.create",
     "default_plan.update",
     "default_plan.delete",
@@ -31,6 +32,11 @@ PERMISSION_OPTIONS = [
         "code": "policies.update",
         "label": "Edit policies",
         "description": "Change policies and their application timing for assigned subscribers.",
+    },
+    {
+        "code": "policies.delete",
+        "label": "Remove policies",
+        "description": "Remove unused quota policies from the library.",
     },
     {
         "code": "default_plan.create",

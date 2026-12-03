@@ -56,7 +56,9 @@ def bootstrap(username="admin"):
 
 def demo():
     with transaction() as db:
-        policy = db.scalar(select(Policy).where(Policy.name == DEMO.name))
+        policy = db.scalar(
+            select(Policy).where(Policy.name == DEMO.name, Policy.archived_at.is_(None)).with_for_update()
+        )
         if not policy:
             policy = Policy(name=DEMO.name)
             db.add(policy)

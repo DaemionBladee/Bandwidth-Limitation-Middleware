@@ -23,9 +23,13 @@ from bandwidth.db import Base, utcnow
 
 class Policy(Base):
     __tablename__ = "policies"
+    __table_args__ = (
+        Index("uq_active_policy_name", "name", unique=True, postgresql_where=text("archived_at IS NULL")),
+    )
     id: Mapped[int] = mapped_column(primary_key=True)
-    name: Mapped[str] = mapped_column(String(120), unique=True)
+    name: Mapped[str] = mapped_column(String(120))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class PolicyVersion(Base):
