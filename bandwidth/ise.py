@@ -213,6 +213,8 @@ class LiveISE(ISEConnection):
 
     def reconcile(self, db, user, desired):
         contract = self.contract
+        if desired.get("download_kbps") is None or desired.get("upload_kbps") is None:
+            raise ISEError("The generic ISE adapter requires Normal and Limited rates in the quota plan")
         profile = next(
             (
                 p.profile

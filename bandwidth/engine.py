@@ -123,11 +123,14 @@ def evaluate(db, user_id, at=None):
         mode = bounds.inactive_mode
     target = {
         "mode": mode,
-        "download_kbps": spec.normal_download_kbps if mode == "NORMAL" else spec.limited_download_kbps,
-        "upload_kbps": spec.normal_upload_kbps if mode == "NORMAL" else spec.limited_upload_kbps,
         "period_id": period.id if period else None,
         "version_id": version.id,
     }
+    if spec.normal_download_kbps is not None:
+        target["download_kbps"] = spec.normal_download_kbps if mode == "NORMAL" else spec.limited_download_kbps
+        target["upload_kbps"] = spec.normal_upload_kbps if mode == "NORMAL" else spec.limited_upload_kbps
+    if spec.anc_policy_name:
+        target["anc_policy_name"] = spec.anc_policy_name
     adapter = settings().enforcement_adapter
     state = db.get(EnforcementState, user_id)
     if not state:

@@ -183,7 +183,7 @@
               <button id="new-user" disabled data-permission="subscribers.create" class="secondary">
                 <svg><use href="#i-user-plus" /></svg>Add subscriber</button
               ><button id="new-policy" disabled data-permission="policies.create" class="primary">
-                <svg><use href="#i-plus" /></svg>New policy
+                <svg><use href="#i-plus" /></svg>New quota plan
               </button>
             </div>
           </div>
@@ -357,7 +357,7 @@
                     <tr role="row">
                       <th role="columnheader" scope="col">Subscriber</th>
                       <th role="columnheader" scope="col">Usage</th>
-                      <th role="columnheader" scope="col">Speed profile</th>
+                      <th role="columnheader" scope="col">Profile</th>
                       <th role="columnheader" scope="col">Enforcement</th>
                       <th role="columnheader" scope="col">Next reset <small id="table-zone">UTC</small></th>
                       <th role="columnheader" scope="col"><span class="sr-only">Actions</span></th>
@@ -603,10 +603,14 @@
                 /><span>GB</span></span
               ><small>Upload + download · 1 GB = 1,000,000,000 bytes</small></label
             >
-            <div class="form-section full">
+            <label class="full" data-anc-policy hidden>
+              ISE ANC policy<select name="anc_policy_name" aria-describedby="anc-policy-status" disabled></select>
+              <small id="anc-policy-status" aria-live="polite"></small>
+            </label>
+            <div class="form-section full" data-policy-rates>
               <div>Speed profiles<small>Limited speeds must be at or below normal speeds.</small></div>
             </div>
-            <label
+            <label data-policy-rates
               >Normal download<span class="input-unit"
                 ><input
                   name="normal_download"
@@ -617,7 +621,7 @@
                   required
                 /><span>Mbps</span></span
               ></label
-            ><label
+            ><label data-policy-rates
               >Normal upload<span class="input-unit"
                 ><input
                   name="normal_upload"
@@ -628,7 +632,7 @@
                   required
                 /><span>Mbps</span></span
               ></label
-            ><label
+            ><label data-policy-rates
               >Limited download<span class="input-unit"
                 ><input
                   name="limited_download"
@@ -639,7 +643,7 @@
                   required
                 /><span>Mbps</span></span
               ></label
-            ><label
+            ><label data-policy-rates
               >Limited upload<span class="input-unit"
                 ><input
                   name="limited_upload"
@@ -732,7 +736,7 @@
         </div>
         <div class="dialog-footer">
           <button type="button" class="secondary close-dialog">Cancel</button
-          ><button type="submit" class="primary">Save policy</button>
+          ><button type="submit" class="primary">Save quota plan</button>
         </div>
       </form>
     </dialog>

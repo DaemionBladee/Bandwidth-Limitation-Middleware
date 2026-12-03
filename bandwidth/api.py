@@ -5,6 +5,7 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+from httpx import HTTPStatusError
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select, text
 from sqlalchemy.exc import IntegrityError
@@ -19,7 +20,7 @@ from bandwidth.auth import (
     require_permission,
     require_reader,
 )
-from bandwidth.config import CISCO_ISE_ACCOUNTING, settings
+from bandwidth.config import CISCO_ISE_ACCOUNTING, CISCO_ISE_ANC, settings
 from bandwidth.dashboard import TIMEZONES, dashboard_snapshot, event_response
 from bandwidth.db import transaction, utcnow
 from bandwidth.defaults import default_view, lock_default, provisioning_version, register
@@ -32,6 +33,8 @@ from bandwidth.engine import (
     quota_window,
     reset_usage,
 )
+from bandwidth.ise import ISEError
+from bandwidth.ise_anc import ANCISE, READ_ERRORS
 from bandwidth.models import (
     AccountingRecord,
     Admin,
@@ -254,8 +257,56 @@ def policies(actor=ReaderOnly):
         return policy_views(db)
 
 
+def anc_library_adapter():
+    try:
+        return ANCISE()
+    except ISEError as exc:
+        raise HTTPException(503, str(exc)) from None
+    except ValueError:
+        raise HTTPException(503, "Invalid Cisco ISE connection configuration") from None
+
+
+@app.get("/api/anc-policies")
+def anc_policies(actor=ReaderOnly):
+    if settings().ise_live_adapter != CISCO_ISE_ANC:
+        raise HTTPException(404, "Cisco ISE ANC is not configured")
+    adapter = anc_library_adapter()
+    try:
+        with adapter.client() as client:
+            return {"policies": adapter.policy_catalog(client)}
+    except HTTPStatusError as exc:
+        raise HTTPException(502, f"Cisco ISE policy lookup returned HTTP {exc.response.status_code}") from None
+    except ISEError as exc:
+        raise HTTPException(502, str(exc)) from None
+    except READ_ERRORS:
+        raise HTTPException(502, "Could not read the Cisco ISE ANC policy catalog") from None
+
+
+def validate_plan_anc(spec, previous=None):
+    if settings().ise_live_adapter != CISCO_ISE_ANC:
+        return
+    name = spec.anc_policy_name
+    if previous is not None and name == previous.get("anc_policy_name"):
+        return
+    if not name:
+        raise HTTPException(422, "Select an existing Cisco ISE ANC policy")
+    adapter = anc_library_adapter()
+    try:
+        with adapter.client() as client:
+            adapter.check_policy(client, name)
+    except HTTPStatusError as exc:
+        if exc.response.status_code == 404:
+            raise HTTPException(422, "The selected ANC policy could not be found in Cisco ISE") from None
+        raise HTTPException(502, f"Cisco ISE policy lookup returned HTTP {exc.response.status_code}") from None
+    except ISEError as exc:
+        raise HTTPException(422, str(exc)) from None
+    except READ_ERRORS:
+        raise HTTPException(502, "Could not verify the selected Cisco ISE ANC policy") from None
+
+
 @app.post("/api/policies", status_code=201)
 def create_policy(spec: PolicySpec, actor=Depends(require_permission("policies.create"))):
+    validate_plan_anc(spec)
     with transaction() as db:
         policy = Policy(name=spec.name)
         db.add(policy)
@@ -286,6 +337,7 @@ def save_default(db, body, actor, create=False):
             raise HTTPException(404, "Policy not found")
         latest_version(db, policy.id)
     elif create:
+        validate_plan_anc(body.spec)
         policy = Policy(name=body.spec.name)
         db.add(policy)
         db.flush()
@@ -293,6 +345,7 @@ def save_default(db, body, actor, create=False):
     else:
         policy = db.scalar(select(Policy).where(Policy.id == row.policy_id).with_for_update())
         version = latest_version(db, policy.id)
+        validate_plan_anc(body.spec, version.spec)
         policy.name = body.spec.name
         db.add(
             PolicyVersion(
@@ -347,6 +400,7 @@ def edit_policy(policy_id: int, body: PolicyEdit, actor=Depends(require_permissi
         old = latest_version(db, policy_id)
         if body.expected_revision != old.revision:
             raise HTTPException(409, "Policy revision changed; reload before editing")
+        validate_plan_anc(body.spec, old.spec)
         spec = body.spec.model_dump(mode="json")
         new = PolicyVersion(policy_id=policy_id, revision=old.revision + 1, spec=spec)
         db.add(new)
@@ -631,6 +685,7 @@ def mock_accounting(body: Measurement, actor=Depends(require_permission("account
 def status_view(db):
     return {
         "ise_mode": settings().ise_mode,
+        "ise_live_adapter": settings().ise_live_adapter,
         "enforcement_adapter": settings().enforcement_adapter,
         "accounting_source": settings().accounting_source,
         "accounting_poll_seconds": settings().accounting_poll_seconds,

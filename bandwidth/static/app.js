@@ -477,7 +477,9 @@ function setTab(tab, push = true) {
     policies: [
       'Policy library',
       'Policy library',
-      'Manage data allowances, speed profiles, and reset schedules.',
+      snapshot?.status.ise_live_adapter === 'cisco-ise-anc'
+        ? 'Link quota plans and reset schedules to policies configured in Cisco ISE.'
+        : 'Manage data allowances, speed profiles, and reset schedules.',
     ],
     audit: ['Change history', 'Change history', 'Review changes and see who made them.'],
     admins: ['Accounts', 'Account access', 'Manage sign-in access, roles, and permissions.'],
@@ -631,6 +633,19 @@ function filteredUsers() {
         : a.username.localeCompare(b.username),
   );
 }
+const policyRateFields = ['normal_download', 'normal_upload', 'limited_download', 'limited_upload'];
+let ancPolicyRequest = 0;
+function usesANC(spec) {
+  return snapshot.status.ise_live_adapter === 'cisco-ise-anc' ||
+    Boolean(spec && (spec.anc_policy_name || spec.normal_download_kbps == null));
+}
+function requestedProfile(state) {
+  if (!state) return '—';
+  const target = state.desired;
+  if (state.adapter === 'cisco-ise-anc' || usesANC() || target.anc_policy_name || target.download_kbps == null)
+    return target.mode === 'NORMAL' ? 'Normal ISE access' : target.anc_policy_name || 'Default ANC policy';
+  return `↓ ${num(target.download_kbps / 1000)} / ↑ ${num(target.upload_kbps / 1000)} Mbps`;
+}
 function renderUserRow(user) {
   const state = user.ise,
     mode = state?.desired.mode;
@@ -672,9 +687,9 @@ function renderUserRow(user) {
       `}
     </td>
     <td role="cell">
-      <span class="mobile-cell-label" aria-hidden="true">Speed profile</span>
+      <span class="mobile-cell-label" aria-hidden="true">Profile</span>
       ${mode ? badge(mode, mode === 'LIMITED' ? 'warning' : '') : '—'}
-      ${state ? `<span class="speed-values">↓ ${num(state.desired.download_kbps / 1000)} / ↑ ${num(state.desired.upload_kbps / 1000)} Mbps</span>` : ''}
+      ${state ? `<span class="speed-values">${esc(requestedProfile(state))}</span>` : ''}
     </td>
     <td role="cell" title="${esc(state?.last_error || '')}">
       <span class="mobile-cell-label" aria-hidden="true">Enforcement</span>
@@ -797,14 +812,14 @@ function renderPolicies() {
               : spec.period_type === 'custom'
                 ? `${date(spec.custom_start, spec.timezone)} → ${date(spec.custom_end, spec.timezone)}`
                 : 'Every day';
-      return `<article class="policy-card"><div class="card-top">${badge(spec.enabled ? 'ENABLED' : 'DISABLED', spec.enabled ? '' : 'neutral')}<small>Version ${policy.revision} · #${policy.id}</small></div><h3>${esc(spec.name)}</h3><div class="quota">${gb(spec.quota_bytes)}<small>/ ${esc(spec.period_type)}</small></div><div class="profile-row"><span><b></b>Normal ↓ / ↑</span><strong>${num(spec.normal_download_kbps / 1000)} / ${num(spec.normal_upload_kbps / 1000)} Mbps</strong></div><div class="profile-row limited"><span><b></b>Limited ↓ / ↑</span><strong>${num(spec.limited_download_kbps / 1000)} / ${num(spec.limited_upload_kbps / 1000)} Mbps</strong></div><p class="schedule">${icon('globe')}<span>${esc(spec.timezone)} · ${esc(spec.reset_time.slice(0, 5))}<br>${esc(schedule)}</span></p><div class="policy-card-actions"><button class="secondary" data-edit="${policy.id}" data-permission="policies.update">Edit policy ${icon('arrow-right')}</button>${snapshot.default_plan?.policy_id === policy.id ? badge('DEFAULT PLAN') : `<button class="text-button" data-use-default="${policy.id}" data-permission="${snapshot.default_plan?.configured ? 'default_plan.update' : 'default_plan.create'}">Use as default</button>`}</div></article>`;
+      return `<article class="policy-card"><div class="card-top">${badge(spec.enabled ? 'ENABLED' : 'DISABLED', spec.enabled ? '' : 'neutral')}<small>Version ${policy.revision} · #${policy.id}</small></div><h3>${esc(spec.name)}</h3><div class="quota">${gb(spec.quota_bytes)}<small>/ ${esc(spec.period_type)}</small></div>${usesANC(spec) ? `<div class="profile-row limited"><span><b></b>ANC policy</span><strong>${esc(spec.anc_policy_name || "Default ANC policy")}</strong></div>` : `<div class="profile-row"><span><b></b>Normal ↓ / ↑</span><strong>${num(spec.normal_download_kbps / 1000)} / ${num(spec.normal_upload_kbps / 1000)} Mbps</strong></div><div class="profile-row limited"><span><b></b>Limited ↓ / ↑</span><strong>${num(spec.limited_download_kbps / 1000)} / ${num(spec.limited_upload_kbps / 1000)} Mbps</strong></div>`}<p class="schedule">${icon('globe')}<span>${esc(spec.timezone)} · ${esc(spec.reset_time.slice(0, 5))}<br>${esc(schedule)}</span></p><div class="policy-card-actions"><button class="secondary" data-edit="${policy.id}" data-permission="policies.update">Edit policy ${icon('arrow-right')}</button>${snapshot.default_plan?.policy_id === policy.id ? badge('DEFAULT PLAN') : `<button class="text-button" data-use-default="${policy.id}" data-permission="${snapshot.default_plan?.configured ? 'default_plan.update' : 'default_plan.create'}">Use as default</button>`}</div></article>`;
     },
-    (policy) => JSON.stringify([policy, snapshot.default_plan?.policy_id]),
+    (policy) => JSON.stringify([policy, snapshot.default_plan?.policy_id, usesANC(policy.spec)]),
   );
   renderPager('policies');
   if (!list.length)
     $('#policy-grid').innerHTML =
-      `<div class="empty-state"><span class="empty-icon">${icon('layers')}</span><h3>${policies.length ? 'No matching policies' : can('policies.create') ? 'Create your first policy' : 'No policies yet'}</h3><p>${policies.length ? 'Try a different policy name or timezone.' : 'Define a quota, speed profiles, and a reset schedule.'}</p><button class="secondary" data-new-policy data-permission="policies.create">New policy</button></div>`;
+      `<div class="empty-state"><span class="empty-icon">${icon('layers')}</span><h3>${policies.length ? 'No matching quota plans' : can('policies.create') ? 'Create your first quota plan' : 'No quota plans yet'}</h3><p>${policies.length ? 'Try a different plan name or timezone.' : usesANC() ? 'Choose an existing ISE ANC policy and set its allowance and reset schedule.' : 'Define a quota, speed profiles, and a reset schedule.'}</p><button class="secondary" data-new-policy data-permission="policies.create">New quota plan</button></div>`;
   applyAccess();
 }
 const actionNames = {
@@ -882,6 +897,7 @@ const fieldNames = {
   next_reset: 'Next scheduled reset',
   reason: 'Reason',
   default_status: 'Default plan',
+  anc_policy_name: 'ANC policy',
   generation: 'Reconciliation attempt',
   role: 'Account role',
   permissions: 'Assigned permissions',
@@ -1060,7 +1076,7 @@ function renderAudit() {
 function renderDefaultPlan() {
   const plan = snapshot.default_plan,
     spec = plan?.spec;
-  const html = `<div class="default-plan-heading"><span class="default-plan-symbol">${icon('layers')}</span><div><h2>Default quota plan</h2><p>Assign quota plans automatically.</p></div>${badge(spec ? (spec.enabled ? 'AUTOMATIC ASSIGNMENT ON' : 'AUTOMATIC ASSIGNMENT PAUSED') : 'NOT CONFIGURED', spec?.enabled ? '' : 'neutral')}</div>${spec ? `<div class="default-plan-values"><div><small>Plan</small><strong>${esc(spec.name)}</strong></div><div><small>Allowance</small><strong>${bytes(spec.quota_bytes)} <span>/ ${esc(spec.period_type)}</span></strong></div><div><small>Normal ↓ / ↑</small><strong>${num(spec.normal_download_kbps / 1000)} / ${num(spec.normal_upload_kbps / 1000)} Mbps</strong></div><div><small>Limited ↓ / ↑</small><strong>${num(spec.limited_download_kbps / 1000)} / ${num(spec.limited_upload_kbps / 1000)} Mbps</strong></div></div><p class="default-plan-schedule">${icon('globe')} ${esc(spec.timezone)} · ${esc(spec.reset_time.slice(0, 5))} · policy version ${plan.policy_revision}</p>` : '<p class="default-empty">Create a default plan, or choose “Use as default” on a policy below. New accounting identities can then be registered automatically.</p>'}<div class="default-plan-footer"><p>Applied at registration. Unassigned Cisco ISE subscribers enroll on their next accounting import.</p><div>${spec ? '<button class="secondary" data-edit-default data-permission="default_plan.update">Edit default plan</button><button class="text-button danger-text" data-remove-default data-permission="default_plan.delete">Remove default</button>' : '<button class="primary" data-create-default data-permission="default_plan.create">' + icon('plus') + 'Create default plan</button>'}</div></div>`;
+  const html = `<div class="default-plan-heading"><span class="default-plan-symbol">${icon('layers')}</span><div><h2>Default quota plan</h2><p>Assign quota plans automatically.</p></div>${badge(spec ? (spec.enabled ? 'AUTOMATIC ASSIGNMENT ON' : 'AUTOMATIC ASSIGNMENT PAUSED') : 'NOT CONFIGURED', spec?.enabled ? '' : 'neutral')}</div>${spec ? `<div class="default-plan-values"><div><small>Plan</small><strong>${esc(spec.name)}</strong></div><div><small>Allowance</small><strong>${bytes(spec.quota_bytes)} <span>/ ${esc(spec.period_type)}</span></strong></div>${usesANC(spec) ? `<div><small>ANC policy</small><strong>${esc(spec.anc_policy_name || "Default ANC policy")}</strong></div>` : `<div><small>Normal ↓ / ↑</small><strong>${num(spec.normal_download_kbps / 1000)} / ${num(spec.normal_upload_kbps / 1000)} Mbps</strong></div><div><small>Limited ↓ / ↑</small><strong>${num(spec.limited_download_kbps / 1000)} / ${num(spec.limited_upload_kbps / 1000)} Mbps</strong></div>`}</div><p class="default-plan-schedule">${icon('globe')} ${esc(spec.timezone)} · ${esc(spec.reset_time.slice(0, 5))} · policy version ${plan.policy_revision}</p>` : '<p class="default-empty">Create a default plan, or choose “Use as default” on a policy below. New accounting identities can then be registered automatically.</p>'}<div class="default-plan-footer"><p>Applied at registration. Unassigned Cisco ISE subscribers enroll on their next accounting import.</p><div>${spec ? '<button class="secondary" data-edit-default data-permission="default_plan.update">Edit default plan</button><button class="text-button danger-text" data-remove-default data-permission="default_plan.delete">Remove default</button>' : '<button class="primary" data-create-default data-permission="default_plan.create">' + icon('plus') + 'Create default plan</button>'}</div></div>`;
   const card = $('#default-plan-card');
   if (card.dataset.signature !== html) {
     card.innerHTML = html;
@@ -1256,8 +1272,30 @@ function populateZoneSelect(select, query = '', selected = select.value || displ
   select.value = selected;
   updateClock();
 }
+async function loadANCPolicies(select, policy, request) {
+  const name = policy?.spec.anc_policy_name || '';
+  const existingMapping = Boolean(policy && !name);
+  select.replaceChildren(new Option(existingMapping ? 'Keep existing ANC mapping' : 'Select an ISE ANC policy', ''));
+  select.required = !existingMapping;
+  if (name) select.add(new Option(name, name, false, true));
+  setText('#anc-policy-status', 'Loading existing policies from ISE…');
+  try {
+    const { policies: choices } = await api('/anc-policies');
+    if (request !== ancPolicyRequest) return;
+    for (const choice of choices)
+      if (choice.name !== name) select.add(new Option(choice.name, choice.name));
+    if (name && !choices.some((choice) => choice.name === name)) {
+      setText('#anc-policy-status', 'The saved policy is unavailable in the current ISE catalog.');
+    } else {
+      setText('#anc-policy-status', choices.length ? 'Policies from Cisco ISE' : 'No compatible ANC policies found in ISE.');
+    }
+  } catch (error) {
+    if (request === ancPolicyRequest) setText('#anc-policy-status', error.message);
+  }
+}
 function editPolicy(id, purpose = 'policy') {
   policyPurpose = purpose;
+  const request = ++ancPolicyRequest;
   const form = $('#policy-form');
   form.reset();
   form.elements.id.value = '';
@@ -1271,6 +1309,15 @@ function editPolicy(id, purpose = 'policy') {
           spec: snapshot.default_plan.spec,
         }
       : policies.find((p) => p.id === id);
+  const anc = usesANC(policy?.spec);
+  $$('[data-policy-rates]', form).forEach((node) => {
+    node.hidden = anc;
+    const input = $('input', node);
+    if (input) input.disabled = anc;
+  });
+  $('[data-anc-policy]', form).hidden = !anc;
+  form.anc_policy_name.disabled = !anc;
+  if (anc) void loadANCPolicies(form.anc_policy_name, policy, request);
   if (policy) {
     const spec = policy.spec;
     for (const name of [
@@ -1286,8 +1333,10 @@ function editPolicy(id, purpose = 'policy') {
     ])
       form.elements[name].value = spec[name] ?? '';
     form.quota_gb.value = spec.quota_bytes / 1e9;
-    for (const name of ['normal_download', 'normal_upload', 'limited_download', 'limited_upload'])
-      form.elements[name].value = spec[`${name}_kbps`] / 1000;
+    for (const name of policyRateFields) {
+      const rate = spec[`${name}_kbps`];
+      form.elements[name].value = rate != null ? rate / 1000 : '';
+    }
     form.enabled.checked = spec.enabled;
     form.elements.id.value = id;
     form.revision.value = policy.revision;
@@ -1300,14 +1349,16 @@ function editPolicy(id, purpose = 'policy') {
         ? 'Edit default quota plan'
         : 'Create default quota plan'
       : policy
-        ? 'Edit policy'
-        : 'Create policy',
+        ? 'Edit quota plan'
+        : 'Create quota plan',
   );
   setText(
     '#policy-dialog-description',
     purpose === 'default'
       ? 'Set the allowance for automatic enrollment.'
-      : 'Define an allowance and the speeds that come with it.',
+      : anc
+        ? 'Set the allowance and select an existing ISE ANC policy.'
+        : 'Define an allowance and the speeds that come with it.',
   );
   $('#default-plan-scope').hidden = purpose !== 'default';
   $$('[data-policy-activation]').forEach((node) => (node.hidden = purpose === 'default'));
@@ -1315,7 +1366,7 @@ function editPolicy(id, purpose = 'policy') {
     '#policy-enabled-note',
     purpose === 'default'
       ? 'Disabling pauses automatic assignment and new accounting discovery.'
-      : 'Disabling requests the normal speed profile.',
+      : anc ? 'Disabling clears this account’s quota ANC assignments.' : 'Disabling requests the normal speed profile.',
   );
   scheduleFields();
   openDialog('#policy-dialog');
@@ -1368,7 +1419,7 @@ function assignmentPreview() {
   setText(
     '#assignment-preview',
     policy
-      ? `${gb(policy.spec.quota_bytes)} / ${policy.spec.period_type} · ${policy.spec.timezone} · ${policy.spec.normal_download_kbps / 1000}/${policy.spec.normal_upload_kbps / 1000} Mbps normal`
+      ? `${gb(policy.spec.quota_bytes)} / ${policy.spec.period_type} · ${policy.spec.timezone} · ${usesANC(policy.spec) ? policy.spec.anc_policy_name || "Default ANC policy" : `${policy.spec.normal_download_kbps / 1000}/${policy.spec.normal_upload_kbps / 1000} Mbps normal`}`
       : '',
   );
 }
@@ -1438,7 +1489,7 @@ function renderDetail() {
     ? `<div class="meter ${percent(user) >= 100 ? 'over' : ''}"><span></span></div>`
     : '';
   $('#detail-summary').innerHTML =
-    `<div class="detail-usage"><div class="detail-usage-head"><div><strong>${bytes(upload + download)}</strong><small>${usageCaption}</small></div>${state ? badge(state.desired.mode, isLimited(user) ? 'warning' : '') : badge('Unassigned', 'neutral')}</div>${meter}<p><span>↑ ${bytes(upload)} uploaded</span><span>↓ ${bytes(download)} downloaded</span></p></div><div class="detail-keyvals"><div><small>Remaining allowance</small><strong>${user.remaining_bytes !== null ? bytes(user.remaining_bytes) : 'No active allowance'}</strong></div><div><small>Next reset · ${esc(user.timezone || displayZone)}</small><strong>${date(user.next_reset, user.timezone || displayZone)}</strong></div><div><small>Requested profile</small><strong>${state ? `${num(state.desired.download_kbps / 1000)} / ${num(state.desired.upload_kbps / 1000)} Mbps` : '—'}</strong></div><div><small>Confirmed enforcement</small>${state?.confirmed ? badge(`${state.confirmed_adapter === 'mock' ? 'MOCK · ' : ''}${state.confirmed.mode}`, state.confirmed_generation !== state.generation ? 'warning' : 'neutral') : '<strong>Not confirmed</strong>'}<span class="state-note">${state ? esc(state.status) : 'Assign a policy to begin'}</span></div></div>${state?.last_error ? `<p class="detail-error">${esc(state.last_error)}</p>` : ''}`;
+    `<div class="detail-usage"><div class="detail-usage-head"><div><strong>${bytes(upload + download)}</strong><small>${usageCaption}</small></div>${state ? badge(state.desired.mode, isLimited(user) ? 'warning' : '') : badge('Unassigned', 'neutral')}</div>${meter}<p><span>↑ ${bytes(upload)} uploaded</span><span>↓ ${bytes(download)} downloaded</span></p></div><div class="detail-keyvals"><div><small>Remaining allowance</small><strong>${user.remaining_bytes !== null ? bytes(user.remaining_bytes) : 'No active allowance'}</strong></div><div><small>Next reset · ${esc(user.timezone || displayZone)}</small><strong>${date(user.next_reset, user.timezone || displayZone)}</strong></div><div><small>Requested profile</small><strong>${esc(requestedProfile(state))}</strong></div><div><small>Confirmed enforcement</small>${state?.confirmed ? badge(`${state.confirmed_adapter === 'mock' ? 'MOCK · ' : ''}${state.confirmed.mode}`, state.confirmed_generation !== state.generation ? 'warning' : 'neutral') : '<strong>Not confirmed</strong>'}<span class="state-note">${state ? esc(state.status) : 'Assign a policy to begin'}</span></div></div>${state?.last_error ? `<p class="detail-error">${esc(state.last_error)}</p>` : ''}`;
   if (meter) $('.meter span', $('#detail-summary')).style.width = `${percent(user)}%`;
   $('#detail-reset').disabled = !user.period_id;
   $('#detail-reconcile').disabled = !state;
@@ -1562,8 +1613,11 @@ formHandler('#policy-form', async (form) => {
       custom && values.repeat_interval_seconds ? Number(values.repeat_interval_seconds) : null,
     expiry_action: custom ? values.expiry_action || null : null,
   };
-  for (const name of ['normal_download', 'normal_upload', 'limited_download', 'limited_upload'])
-    spec[`${name}_kbps`] = Math.round(Number(values[name]) * 1000);
+  if (values.anc_policy_name) spec.anc_policy_name = values.anc_policy_name;
+  // Retain existing speed values for deployments with older rate-based contracts.
+  if (form.anc_policy_name.disabled || (values.id && policyRateFields.every((name) => form.elements[name].value)))
+    for (const name of policyRateFields)
+      spec[`${name}_kbps`] = Math.round(Number(form.elements[name].value) * 1000);
   if (policyPurpose === 'default') {
     const editing = Boolean(values.id);
     await api('/default-plan', {

@@ -18,9 +18,11 @@ from bandwidth.ise_accounting import station_mac
 from bandwidth.ise_mnt import active_rows, nas_addresses
 from bandwidth.models import ANCManagedEndpoint, EnforcementState, User
 from bandwidth.queue import enqueue
+from bandwidth.schemas import ANCPolicyName
 
 ENDPOINTS = "/ers/config/ancendpoint"
-POLICIES = "/ers/config/ancpolicy/name"
+POLICY_INVENTORY = "/ers/config/ancpolicy"
+POLICIES = f"{POLICY_INVENTORY}/name"
 REAUTH_ACTIONS = {"REAUTHENTICATE", "QUARANTINE"}
 READ_ERRORS = (httpx.HTTPError, ParseError, KeyError, ValueError, TypeError, AttributeError)
 
@@ -29,7 +31,7 @@ class ANCRate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     download_kbps: int = Field(gt=0)
     upload_kbps: int = Field(gt=0)
-    policy_name: str = Field(min_length=1, max_length=120)
+    policy_name: ANCPolicyName
 
 
 class ANCContract(BaseModel):
@@ -38,7 +40,8 @@ class ANCContract(BaseModel):
     patch: int = Field(ge=0)
     nas_ips: set[IPvAnyAddress] = Field(min_length=1)
     request_format: Literal["operation-additional-data", "ers-anc-endpoint"]
-    limited_rates: list[ANCRate] = Field(min_length=1)
+    policy_name: ANCPolicyName | None = None
+    limited_rates: list[ANCRate] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def unique_mappings(self):
@@ -54,16 +57,39 @@ def mac_address(value):
     return mac.upper() if mac else None
 
 
-def endpoint_id_for(row):
-    endpoint_id = row["id"]
+def anc_resource_id(row):
+    resource_id = row["id"]
     if (
-        not isinstance(endpoint_id, str)
-        or not endpoint_id.strip()
-        or endpoint_id in (".", "..")
-        or any(char in "/\\" or ord(char) < 32 or ord(char) == 127 for char in endpoint_id)
+        not isinstance(resource_id, str)
+        or not resource_id.strip()
+        or resource_id in (".", "..")
+        or any(char in "/\\" or ord(char) < 32 or ord(char) == 127 for char in resource_id)
     ):
-        raise ISEError("Cisco ISE returned an invalid ANC endpoint ID")
-    return endpoint_id
+        raise ISEError("Cisco ISE returned an invalid ANC resource ID")
+    return resource_id
+
+
+def ers_resources(client, path):
+    seen = set()
+    page = 1
+    while True:
+        response = client.get(path, params={"page": page, "size": 100})
+        response.raise_for_status()
+        result = response.json()["SearchResult"]
+        rows = result.get("resources") or []
+        for row in rows:
+            resource_id = anc_resource_id(row)
+            if resource_id in seen:
+                raise ISEError("Cisco ISE returned duplicate entries in the ANC inventory")
+            seen.add(resource_id)
+            yield row
+        if not result.get("nextPage"):
+            if len(seen) != int(result["total"]):
+                raise ISEError("Cisco ISE returned an incomplete ANC inventory")
+            return
+        if not rows:
+            raise ISEError("Cisco ISE returned an empty ANC inventory page")
+        page += 1
 
 
 def appliance_key(config):
@@ -124,19 +150,32 @@ class ANCISE(ISEConnection):
         self.origin = appliance_key(self.config)
         self.rates = {(r.download_kbps, r.upload_kbps): r.policy_name for r in self.contract.limited_rates}
 
-    def check_policy(self, client, name):
+    def policy_action(self, client, name):
         response = client.get(f"{POLICIES}/{quote(name, safe='')}")
         response.raise_for_status()
         body = response.json()
         policy = body.get("ANCPolicy", body.get("ErsAncPolicy"))
         actions = policy["actions"]
-        if (
-            policy["name"] != name
-            or not isinstance(actions, list)
-            or len(actions) != 1
-            or actions[0] not in REAUTH_ACTIONS
-        ):
+        if policy["name"] != name or not isinstance(actions, list):
+            raise ISEError("Cisco ISE returned an invalid ANC policy response")
+        return actions[0] if len(actions) == 1 and actions[0] in REAUTH_ACTIONS else None
+
+    def check_policy(self, client, name):
+        if not self.policy_action(client, name):
             raise ISEError("The mapped ANC policy must exist and use REAUTHENTICATE or QUARANTINE as its only action")
+
+    def policy_catalog(self, client):
+        policies = {}
+        for row in ers_resources(client, POLICY_INVENTORY):
+            name = row["name"]
+            if not isinstance(name, str) or not name.strip() or name in policies:
+                raise ISEError("Cisco ISE returned an invalid or duplicate ANC policy name")
+            policies[name] = self.policy_action(client, name)
+        return [
+            {"name": name, "action": action}
+            for name, action in sorted(policies.items(), key=lambda pair: pair[0].casefold())
+            if action
+        ]
 
     def enrolled_devices(self, client, username):
         owners = defaultdict(set)
@@ -155,37 +194,21 @@ class ANCISE(ISEConnection):
     def assignments(self, client):
         """Read the ERS ANC inventory, including deployments that paginate the result."""
         assigned = {}
-        seen = set()
-        page = 1
-        while True:
-            response = client.get(ENDPOINTS, params={"page": page, "size": 100})
-            response.raise_for_status()
-            result = response.json()["SearchResult"]
-            rows = result.get("resources") or []
-            for row in rows:
-                endpoint_id = endpoint_id_for(row)
-                if endpoint_id in seen:
-                    raise ISEError("Cisco ISE returned duplicate entries in the ANC inventory")
-                seen.add(endpoint_id)
-                if "macAddress" not in row or "policyName" not in row:
-                    detail = client.get(f"{ENDPOINTS}/{quote(endpoint_id, safe='')}")
-                    detail.raise_for_status()
-                    body = detail.json()
-                    row = body.get("ANCEndpoint", body.get("ErsAncEndpoint"))
-                    if endpoint_id_for(row) != endpoint_id:
-                        raise ISEError("Cisco ISE returned a different ANC endpoint")
-                mac = mac_address(row["macAddress"])
-                policy = row["policyName"]
-                if not mac or not isinstance(policy, str) or not policy or mac in assigned:
-                    raise ISEError("Cisco ISE returned an ambiguous ANC assignment")
-                assigned[mac] = policy
-            if not result.get("nextPage"):
-                if len(seen) != int(result["total"]):
-                    raise ISEError("Cisco ISE returned an incomplete ANC inventory")
-                return assigned
-            if not rows:
-                raise ISEError("Cisco ISE returned an empty ANC inventory page")
-            page += 1
+        for row in ers_resources(client, ENDPOINTS):
+            if "macAddress" not in row or "policyName" not in row:
+                endpoint_id = anc_resource_id(row)
+                detail = client.get(f"{ENDPOINTS}/{quote(endpoint_id, safe='')}")
+                detail.raise_for_status()
+                body = detail.json()
+                row = body.get("ANCEndpoint", body.get("ErsAncEndpoint"))
+                if anc_resource_id(row) != endpoint_id:
+                    raise ISEError("Cisco ISE returned a different ANC endpoint")
+            mac = mac_address(row["macAddress"])
+            policy = row["policyName"]
+            if not mac or not isinstance(policy, str) or not policy or mac in assigned:
+                raise ISEError("Cisco ISE returned an ambiguous ANC assignment")
+            assigned[mac] = policy
+        return assigned
 
     def change(self, client, action, mac, policy):
         values = {"macAddress": mac, "policyName": policy}
@@ -218,8 +241,11 @@ class ANCISE(ISEConnection):
         try:
             with self.client() as client:
                 self.check_cisco_version(client, self.contract.version, self.contract.patch)
-                for policy in self.rates.values():
+                policies = {self.contract.policy_name} if self.contract.policy_name else set(self.rates.values())
+                for policy in sorted(policies):
                     self.check_policy(client, policy)
+                if not policies and not self.policy_catalog(client):
+                    raise ISEError("ISE preflight found no compatible ANC policies")
                 active, owners = self.enrolled_devices(client, username)
                 if not active:
                     raise ISEError("ISE preflight requires an active pilot device on a configured NAS")
@@ -236,9 +262,14 @@ class ANCISE(ISEConnection):
     def reconcile(self, db, user, desired):
         policy = None
         if desired["mode"] == "LIMITED":
-            policy = self.rates.get((desired["download_kbps"], desired["upload_kbps"]))
+            policy = desired.get("anc_policy_name") or self.contract.policy_name
             if not policy:
-                raise ISEError("No ANC policy maps to the requested Limited rates")
+                # Older installations can keep their mappings until they select policy names.
+                policy = self.rates.get((desired.get("download_kbps"), desired.get("upload_kbps")))
+                if not policy and desired.get("download_kbps") is None and len(self.rates) == 1:
+                    policy = next(iter(self.rates.values()))
+            if not policy:
+                raise ISEError("Select an ANC policy for the quota plan or set a default in the ANC contract")
 
         # Serialize ownership and ANC changes for this appliance across worker processes.
         db.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(f"anc:{self.origin}", 0))))

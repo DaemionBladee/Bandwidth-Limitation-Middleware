@@ -1,5 +1,5 @@
 from datetime import UTC, datetime, time
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from bandwidth.permissions import Permission
 
 MAX_COUNTER = 9_000_000_000_000_000
+ANCPolicyName = Annotated[str, Field(min_length=1, max_length=120, pattern=r".*\S.*")]
 
 
 class PolicySpec(BaseModel):
@@ -15,10 +16,11 @@ class PolicySpec(BaseModel):
     name: str = Field(min_length=1, max_length=120, pattern=r".*\S.*")
     enabled: bool = True
     quota_bytes: int = Field(gt=0, le=MAX_COUNTER)
-    normal_download_kbps: int = Field(gt=0, le=10**9)
-    normal_upload_kbps: int = Field(gt=0, le=10**9)
-    limited_download_kbps: int = Field(gt=0, le=10**9)
-    limited_upload_kbps: int = Field(gt=0, le=10**9)
+    anc_policy_name: ANCPolicyName | None = None
+    normal_download_kbps: int | None = Field(default=None, gt=0, le=10**9)
+    normal_upload_kbps: int | None = Field(default=None, gt=0, le=10**9)
+    limited_download_kbps: int | None = Field(default=None, gt=0, le=10**9)
+    limited_upload_kbps: int | None = Field(default=None, gt=0, le=10**9)
     period_type: Literal["daily", "weekly", "monthly", "custom"] = "monthly"
     timezone: str = "UTC"
     reset_time: time = time(0, 0)
@@ -40,11 +42,18 @@ class PolicySpec(BaseModel):
 
     @model_validator(mode="after")
     def validate_policy(self):
-        if (
-            self.limited_download_kbps > self.normal_download_kbps
-            or self.limited_upload_kbps > self.normal_upload_kbps
-        ):
-            raise ValueError("Limited speeds must not exceed normal speeds")
+        rates = (
+            self.normal_download_kbps,
+            self.normal_upload_kbps,
+            self.limited_download_kbps,
+            self.limited_upload_kbps,
+        )
+        if any(rate is not None for rate in rates):
+            if None in rates:
+                raise ValueError("Provide all four speed values when using speed profiles")
+            normal_down, normal_up, limited_down, limited_up = rates
+            if limited_down > normal_down or limited_up > normal_up:
+                raise ValueError("Limited speeds must not exceed normal speeds")
         if self.reset_time.tzinfo is not None or self.reset_time.second or self.reset_time.microsecond:
             raise ValueError("Reset time must be a local HH:MM time")
         if self.period_type == "custom":

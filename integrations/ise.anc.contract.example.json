@@ -2,8 +2,5 @@
   "version": "3.4.0.608",
   "patch": 7,
   "nas_ips": ["192.0.2.13"],
-  "request_format": "operation-additional-data",
-  "limited_rates": [
-    {"download_kbps": 2000, "upload_kbps": 1000, "policy_name": "MW-Quota-Limited"}
-  ]
+  "request_format": "operation-additional-data"
 }

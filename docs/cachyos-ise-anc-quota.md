@@ -29,8 +29,8 @@ middleware, including MACs that are offline. The regular ISE authorization polic
 ## Configure and preflight the middleware
 
 Copy [the ANC contract template](../integrations/ise.anc.contract.example.json) to `data/ise-anc.json`.
-Set the ISE build and patch, the Huawei NAS addresses, and the request format. Each Limited rate pair in the
-middleware maps to one dedicated, predefined ANC policy name. Set these options in your private `.env`.
+Set the ISE build and patch, the Huawei NAS addresses, and the request format. Define bandwidth rates in
+the ISE authorization profile. Set these options in your private `.env`.
 
 ```dotenv
 ISE_MODE=mock
@@ -54,16 +54,21 @@ uv run --locked --python 3.12 python -m bandwidth.cli ise-preflight --username '
 Preflight uses GET requests to check the policy definitions, the ANC inventory, and the pilot's active MACs
 on configured NAS addresses. Clear any manual pilot assignment before running it.
 
+In **Policy library → New quota plan**, select an existing **ISE ANC policy**. The list is read from ISE.
+The quota plan stores the selected name, the allowance, and the reset schedule. Use **Use as default** on
+the saved plan to enroll unassigned subscribers automatically. For plans using older `policy_name` or
+`limited_rates` contract settings, select a policy in the library when you want to migrate that plan.
+
 ## Test the threshold, late join, and reset
 
-1. In the pilot database, assign one username a small quota with the tested Limited rate pair. Keep the
+1. In the pilot database, assign one username a small quota and select a reset schedule. Keep the
    default plan unset while testing with a capture containing other users. Apply the database migrations
    with `make dev`.
 2. Set `ISE_MODE=live`, restart, and generate enough combined usage across two devices with the same
    username. Wait for the next usage import. Verify the assignment of both MACs in ISE and measure rates.
 3. Join another device to the limited username. Once ISE reports its active session, verify its ANC
    assignment and speed. This check runs from the faster endpoint feed without a new quota calculation.
-4. Disconnect one of the pilot devices and reset the allowance. Confirm that ISE clears all
+4. Disconnect one of the pilot devices and wait for the scheduled reset. Confirm that ISE clears all
    middleware-managed pilot assignments, including the offline device, and returns the active devices to
    their normal rates. Reconnect the offline device and verify its Normal profile.
 
