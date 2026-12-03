@@ -1,5 +1,6 @@
 """Deployment-specific ISE integration. An HTTP acknowledgement is never confirmation."""
 
+import json
 import ssl
 from pathlib import Path
 from typing import Literal, Protocol
@@ -14,6 +15,21 @@ from bandwidth.models import MockISEState
 
 class ISEError(Exception):
     pass
+
+
+def read_ise_credentials(path):
+    try:
+        values = json.loads(Path(path).read_text(encoding="utf-8"))
+        username, password = values["username"], values["password"]
+        if not isinstance(username, str) or not username.strip() or ":" in username:
+            raise ValueError("Invalid ISE username")
+        if not isinstance(password, str) or not password:
+            raise ValueError("Invalid ISE password")
+        return username, password
+    except FileNotFoundError:
+        raise ISEError("Save ISE credentials with ise-credentials or set ISE_USERNAME and ISE_PASSWORD") from None
+    except (OSError, ValueError, KeyError, TypeError):
+        raise ISEError("Could not read saved ISE credentials") from None
 
 
 class ISEAdapter(Protocol):
@@ -136,8 +152,13 @@ class ISEConnection:
             or parsed.path not in ("", "/")
         ):
             raise ISEError("ISE_BASE_URL must be an HTTPS appliance origin without credentials or path")
-        if not cfg.ise_contract_file or not cfg.ise_username or not cfg.ise_password:
-            raise ISEError("Live ISE requires credentials and an operator-reviewed deployment contract")
+        if not cfg.ise_contract_file:
+            raise ISEError("Configure ISE_CONTRACT_FILE for Cisco ISE")
+        self.auth = (
+            (cfg.ise_username, cfg.ise_password)
+            if cfg.ise_username and cfg.ise_password
+            else read_ise_credentials(cfg.ise_credentials_file)
+        )
         try:
             self.tls = ssl.create_default_context(cafile=cfg.ise_ca_bundle or None)
         except (OSError, ValueError) as exc:
@@ -147,7 +168,7 @@ class ISEConnection:
     def client(self):
         return httpx.Client(
             base_url=self.config.ise_base_url,
-            auth=(self.config.ise_username, self.config.ise_password),
+            auth=self.auth,
             verify=self.tls,
             timeout=self.config.ise_timeout_seconds,
             follow_redirects=False,

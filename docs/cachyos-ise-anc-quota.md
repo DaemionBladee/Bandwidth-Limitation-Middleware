@@ -37,10 +37,19 @@ ISE_MODE=mock
 ISE_LIVE_ADAPTER=cisco-ise-anc
 ISE_BASE_URL=https://ise.example.com
 ISE_CA_BUNDLE=/absolute/path/to/ise-ca.pem
-ISE_USERNAME=ise-api-account
-ISE_PASSWORD="your-api-password"
 ISE_CONTRACT_FILE=/absolute/path/to/bandwidth-middleware/data/ise-anc.json
 ```
+
+Save the API account once from the checkout. The command prompts for the password once and writes it to a
+private file under `data/`. The library, preflight, and worker reuse it. If you already set both
+`ISE_USERNAME` and `ISE_PASSWORD` in `.env`, they take precedence over the saved file.
+
+```sh
+uv run --locked --python 3.12 python -m bandwidth.cli ise-credentials --username ISE_API
+```
+
+To rotate saved credentials, rerun the command with `--replace`. Use `ISE_CREDENTIALS_FILE` in `.env` if
+you store the file at a different private path.
 
 Use the certificate hostname and ensure that it resolves from the middleware PC. The API account needs read
 access to the ERS version, ANC policies and assignments, and MnT ActiveList. Live operation also requires

@@ -24,6 +24,7 @@ class Settings(BaseSettings):
     ise_base_url: str = ""
     ise_username: str = ""
     ise_password: str = ""
+    ise_credentials_file: str = "data/ise-credentials.json"
     ise_ca_bundle: str = ""
     ise_contract_file: str = ""
     ise_timeout_seconds: float = Field(default=5, gt=0, le=30)
