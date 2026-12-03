@@ -26,7 +26,7 @@ def schedule():
             if kind == "ise_endpoints" and not native_ise:
                 continue
             enqueue(db, kind, f"periodic:{kind}")
-        # Make healthy, pending read jobs eligible immediately on startup.
+        # Retry pending reads at startup, including after repairs made while stopped.
         now = utcnow()
         reads = ["periodic:ingest", "periodic:ise_endpoints"] if native_ise else ["periodic:ingest"]
         db.execute(
@@ -34,7 +34,6 @@ def schedule():
             .where(
                 Job.dedupe_key.in_(reads),
                 Job.status == "pending",
-                Job.attempts == 0,
                 Job.available_at > now,
             )
             .values(available_at=now)

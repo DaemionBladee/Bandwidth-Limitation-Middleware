@@ -21,6 +21,7 @@ from bandwidth.models import AccountingRecord, Checkpoint, Inbox, Period, Policy
 from bandwidth.schemas import Measurement, PolicySpec, UserCreate
 
 log = logging.getLogger(__name__)
+FILE_CHANGED = "Accounting file rotated/truncated; retain the old file and reconcile checkpoint"
 
 
 class AccountingSource(Protocol):
@@ -67,8 +68,22 @@ class RejectedEnvelope(Exception):
     pass
 
 
+def checkpoint_sample(stream, offset):
+    """Fingerprint the first and last blocks of the processed file prefix."""
+    head_size = min(4096, offset)
+    tail_size = min(4096, offset - head_size)
+    stream.seek(0)
+    head = stream.read(head_size)
+    stream.seek(offset - tail_size)
+    tail = stream.read(tail_size)
+    if len(head) != head_size or len(tail) != tail_size:
+        raise ValueError(FILE_CHANGED)
+    return hashlib.sha256(head + tail).hexdigest()
+
+
 class JSONLAccounting:
     max_line_bytes = 65536
+    allow_device_change = False
 
     def __init__(self, path, radius=False):
         self.path = Path(path)
@@ -76,16 +91,31 @@ class JSONLAccounting:
         self.name = "radius-jsonl" if radius else "jsonl"
 
     def fetch(self, db, cursor, limit):
-        # Cursor and ingestion commit together. Refuse silent rotation/truncation;
-        # an exporter should retain this file or an operator must reset the cursor.
+        # Cursor and ingestion commit together. Refuse replacement or truncation.
         with self.path.open("rb") as stream:
             stat = os.fstat(stream.fileno())
             identity = f"{stat.st_dev}:{stat.st_ino}"
-            if cursor and (cursor.get("identity") != identity or stat.st_size < cursor.get("offset", 0)):
-                raise ValueError(
-                    "Accounting file rotated/truncated; retain the old file and reconcile checkpoint"
-                )
-            stream.seek(cursor.get("offset", 0))
+            old_identity = cursor.get("identity", "")
+            offset = cursor.get("offset", 0)
+            if stat.st_size < offset:
+                raise ValueError(FILE_CHANGED)
+
+            if cursor and old_identity != identity:
+                if not self.allow_device_change or not isinstance(old_identity, str):
+                    raise ValueError(FILE_CHANGED)
+                device, _, inode = old_identity.partition(":")
+                if not device.isdecimal() or inode != str(stat.st_ino):
+                    raise ValueError(FILE_CHANGED)
+                if "sample_sha256" not in cursor:
+                    # A legacy checkpoint has no content proof. Replay the capture
+                    # through event deduplication rather than reusing its byte offset.
+                    log.info("Replaying Cisco ISE capture after filesystem device number changed")
+                    cursor, offset = {}, 0
+
+            expected = cursor.get("sample_sha256")
+            if expected is not None and expected != checkpoint_sample(stream, offset):
+                raise ValueError(FILE_CHANGED)
+            stream.seek(offset)
             records = []
             checkpoint = deepcopy(cursor)
             checkpoint["identity"] = identity
@@ -109,6 +139,10 @@ class JSONLAccounting:
                 if record is not None:
                     records.append(record)
             checkpoint["offset"] = stream.tell()
+            if self.allow_device_change:
+                if expected is None or checkpoint["offset"] != offset:
+                    expected = checkpoint_sample(stream, checkpoint["offset"])
+                checkpoint["sample_sha256"] = expected
             return records, checkpoint, batch_full
 
     def read_record(self, line, checkpoint):
@@ -150,6 +184,7 @@ class RsyslogAccounting(JSONLAccounting):
 class CiscoISEAccounting(JSONLAccounting):
     # The raw syslog collector accepts 64 KiB messages before JSON escaping.
     max_line_bytes = 512 * 1024
+    allow_device_change = True
     require_counters = True
 
     def __init__(self, path):

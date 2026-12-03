@@ -5,7 +5,7 @@ from sqlalchemy.dialects.postgresql import insert
 
 from bandwidth.config import CISCO_ISE_ACCOUNTING
 from bandwidth.engine import assign
-from bandwidth.models import Assignment, Audit, DefaultPlan, Policy, PolicyVersion, User
+from bandwidth.models import AccountingRecord, Assignment, Audit, DefaultPlan, Policy, PolicyVersion, User
 from bandwidth.schemas import PolicySpec, UserCreate
 
 
@@ -125,6 +125,21 @@ def discover(db, measurements, source, now):
             )
         )
     )
+    unassigned = {user.username for user in users if user.id not in configured}
+    if not unassigned:
+        return
+
+    candidates = [row for row in measurements if row.username in unassigned]
+    imported = set(
+        db.scalars(
+            select(AccountingRecord.external_id).where(
+                AccountingRecord.source == source,
+                AccountingRecord.external_id.in_([row.record_id for row in candidates]),
+            )
+        )
+    )
+    # A replayed accounting event does not enroll an offline subscriber.
+    reporting = {row.username for row in candidates if row.record_id not in imported}
     for user in users:
-        if user.id not in configured:
+        if user.username in reporting:
             assign_default(db, user, actor, version, now)
