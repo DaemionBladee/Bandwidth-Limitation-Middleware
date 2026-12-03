@@ -6,7 +6,7 @@ from sqlalchemy import delete, select, tuple_
 from sqlalchemy.dialects.postgresql import insert
 
 from bandwidth.accounting import CiscoISEAccounting
-from bandwidth.config import ISE_ENDPOINTS_CHECKPOINT, MAX_ISE_ENDPOINT_TIMEOUT_MINUTES, settings
+from bandwidth.config import CISCO_ISE_ANC, ISE_ENDPOINTS_CHECKPOINT, MAX_ISE_ENDPOINT_TIMEOUT_MINUTES, settings
 from bandwidth.db import utcnow
 from bandwidth.models import Checkpoint, ISEEndpointSession
 
@@ -55,18 +55,23 @@ def sync_endpoints(db, now, limit=1000):
             ]
         )
         event = statement.excluded
-        db.execute(
-            statement.on_conflict_do_update(
-                index_elements=[session.username, session.session_id],
-                set_={
-                    "observed_at": event.observed_at,
-                    "external_id": event.external_id,
-                    "session_details": event.session_details,
-                },
-                where=tuple_(event.observed_at, event.external_id)
-                > tuple_(session.observed_at, session.external_id),
-            )
+        upsert = statement.on_conflict_do_update(
+            index_elements=[session.username, session.session_id],
+            set_={
+                "observed_at": event.observed_at,
+                "external_id": event.external_id,
+                "session_details": event.session_details,
+            },
+            where=tuple_(event.observed_at, event.external_id)
+            > tuple_(session.observed_at, session.external_id),
         )
+        if settings().enforcement_adapter == CISCO_ISE_ANC:
+            from bandwidth.ise_anc import queue_anc_reports
+
+            changed = db.execute(upsert.returning(session.username, session.session_id))
+            queue_anc_reports(db, now, [latest[key] for key in changed])
+        else:
+            db.execute(upsert)
     if cursor != checkpoint.cursor:
         checkpoint.cursor = cursor
         checkpoint.updated_at = utcnow()

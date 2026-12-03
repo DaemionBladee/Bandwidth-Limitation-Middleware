@@ -148,6 +148,15 @@ class ISEEndpointSession(Base):
     session_details: Mapped[dict] = mapped_column(JSONB)
 
 
+class ANCManagedEndpoint(Base):
+    __tablename__ = "anc_managed_endpoints"
+    __table_args__ = (Index("ix_anc_managed_user", "origin", "username"),)
+    origin: Mapped[str] = mapped_column(String(255), primary_key=True)
+    mac: Mapped[str] = mapped_column(String(17), primary_key=True)
+    username: Mapped[str] = mapped_column(String(200))
+    policy_name: Mapped[str] = mapped_column(String(120))
+
+
 class Inbox(Base):
     __tablename__ = "mock_accounting_inbox"
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)

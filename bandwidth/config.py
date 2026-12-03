@@ -4,6 +4,7 @@ from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 CISCO_ISE_ACCOUNTING = "cisco-ise-jsonl"
+CISCO_ISE_ANC = "cisco-ise-anc"
 CISCO_ISE_SHARED = "cisco-ise-shared"
 ISE_ENDPOINTS_CHECKPOINT = "cisco-ise-endpoints"
 MAX_ISE_ENDPOINT_TIMEOUT_MINUTES = 1440
@@ -36,8 +37,8 @@ class Settings(BaseSettings):
 
     @property
     def enforcement_adapter(self) -> str:
-        if self.ise_mode == "live" and self.ise_live_adapter == CISCO_ISE_SHARED:
-            return CISCO_ISE_SHARED
+        if self.ise_mode == "live" and self.ise_live_adapter in (CISCO_ISE_ANC, CISCO_ISE_SHARED):
+            return self.ise_live_adapter
         return self.ise_mode
 
 

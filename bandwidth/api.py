@@ -631,6 +631,7 @@ def mock_accounting(body: Measurement, actor=Depends(require_permission("account
 def status_view(db):
     return {
         "ise_mode": settings().ise_mode,
+        "enforcement_adapter": settings().enforcement_adapter,
         "accounting_source": settings().accounting_source,
         "accounting_poll_seconds": settings().accounting_poll_seconds,
         "live_adapter_selected": settings().ise_mode == "live",

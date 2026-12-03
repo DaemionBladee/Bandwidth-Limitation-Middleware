@@ -64,7 +64,7 @@ def enforce(db, job, adapter=None):
             raise ValueError("Enforcement adapter changed; reevaluation required")
         confirmed = active_adapter.reconcile(db, user, state.desired)
         if not confirmed:
-            raise ValueError("ISE acknowledged the request; active session confirmation is pending")
+            raise ValueError("Cisco ISE has not confirmed the requested enforcement")
         state.confirmed, state.confirmed_generation = state.desired.copy(), generation
         state.confirmed_adapter = active_adapter.name
         state.confirmed_at, state.status, state.last_error = utcnow(), "confirmed", None

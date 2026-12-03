@@ -7,6 +7,7 @@ from dotenv import load_dotenv
 from sqlalchemy import select
 
 from bandwidth.auth import password_hash
+from bandwidth.config import CISCO_ISE_ANC
 from bandwidth.db import transaction
 from bandwidth.engine import assign
 from bandwidth.ise import ISEError, live_ise_adapter
@@ -92,10 +93,14 @@ def main():
         if not args.username or not args.username.strip():
             parser.error("ise-preflight requires --username for an active pilot subscriber")
         try:
-            live_ise_adapter().preflight(args.username)
+            adapter = live_ise_adapter()
+            adapter.preflight(args.username)
         except ISEError as exc:
             raise SystemExit(str(exc)) from None
-        print("ISE preflight passed: version and active pilot profile verified with GET requests")
+        if adapter.name == CISCO_ISE_ANC:
+            print("ISE preflight passed: ANC policies, inventory and active pilot MACs read successfully")
+        else:
+            print("ISE preflight passed: version and active pilot profile verified with GET requests")
 
 
 if __name__ == "__main__":

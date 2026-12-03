@@ -4,7 +4,6 @@ import re
 from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime
-from ipaddress import ip_address
 from pathlib import Path
 from urllib.parse import quote
 from uuid import UUID
@@ -17,12 +16,10 @@ from sqlalchemy import func, select
 from bandwidth.config import CISCO_ISE_SHARED
 from bandwidth.ise import ISEConnection, ISEError, Profile
 from bandwidth.ise_accounting import station_mac
+from bandwidth.ise_mnt import MNT, XML, active_rows, nas_addresses, xml_root
 from bandwidth.schemas import UserCreate
 
-MNT = "/admin/API/mnt"
-VERSION_PATH = "/ers/config/op/systemconfig/iseversion"
 CONDITION_PATH = "/api/v1/policy/network-access/condition"
-XML = {"Accept": "application/xml", "Cache-Control": "no-cache"}
 NO_MATCH_USERNAME = "__mw_quota_no_match__"
 
 
@@ -52,19 +49,6 @@ class Session:
     mac: str
     nas: IPvAnyAddress
     audit_id: str
-
-
-def xml_root(response, tag):
-    response.raise_for_status()
-    body = response.content.decode("utf-8-sig")
-    if re.search(r"<!DOCTYPE|<!ENTITY", body, flags=re.IGNORECASE):
-        raise ISEError("Unexpected declarations in Cisco ISE Monitoring XML")
-    root = ET.fromstring(body)
-    for item in root.iter():
-        item.tag = item.tag.rsplit("}", 1)[-1]
-    if root.tag != tag:
-        raise ISEError("Unexpected Cisco ISE Monitoring XML response")
-    return root
 
 
 def username_condition(username, operator="equals"):
@@ -120,14 +104,6 @@ def condition_members(condition):
     return members
 
 
-def nas_addresses(row):
-    return {
-        ip_address(text)
-        for field in ("nas_ip_address", "nas_ipv6_address")
-        if (text := row.findtext(field, "").strip())
-    }
-
-
 class SharedISE(ISEConnection):
     name = CISCO_ISE_SHARED
 
@@ -140,14 +116,7 @@ class SharedISE(ISEConnection):
         self.profiles = {profile.mode: profile for profile in self.contract.profiles}
 
     def check_version(self, client):
-        response = client.get(VERSION_PATH)
-        response.raise_for_status()
-        result = response.json()["OperationResult"]["resultValue"]
-        values = {row["name"].strip().casefold(): str(row["value"]).strip() for row in result}
-        if values.get("version") != self.contract.version or values.get("patch information") != str(
-            self.contract.patch
-        ):
-            raise ISEError("Cisco ISE version or patch differs from the shared quota contract")
+        self.check_cisco_version(client, self.contract.version, self.contract.patch)
 
     def read_condition(self, client):
         response = client.get(f"{CONDITION_PATH}/{self.contract.condition_id}")
@@ -178,11 +147,7 @@ class SharedISE(ISEConnection):
             raise ISEError("Cisco ISE did not confirm the shared quota condition update")
 
     def sessions(self, client, username):
-        root = xml_root(client.get(f"{MNT}/Session/ActiveList", headers=XML), "activeList")
-        rows = root.findall("activeSession")
-        count = root.get("noOfActiveSession")
-        if count is not None and int(count) != len(rows):
-            raise ISEError("Cisco ISE ActiveList returned an incomplete session list")
+        rows = active_rows(client)
         targets = Counter(
             (
                 row.findtext("server", "").strip().rstrip(".").casefold(),

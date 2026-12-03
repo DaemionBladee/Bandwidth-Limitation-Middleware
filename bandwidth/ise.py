@@ -8,7 +8,7 @@ from urllib.parse import quote, urlsplit
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from bandwidth.config import CISCO_ISE_SHARED, settings
+from bandwidth.config import CISCO_ISE_ANC, CISCO_ISE_SHARED, settings
 from bandwidth.models import MockISEState
 
 
@@ -154,6 +154,14 @@ class ISEConnection:
             transport=self.transport,
         )
 
+    def check_cisco_version(self, client, version, patch):
+        response = client.get("/ers/config/op/systemconfig/iseversion")
+        response.raise_for_status()
+        result = response.json()["OperationResult"]["resultValue"]
+        values = {row["name"].strip().casefold(): str(row["value"]).strip() for row in result}
+        if values.get("version") != version or values.get("patch information") != str(patch):
+            raise ISEError("Cisco ISE version or patch differs from the deployment contract")
+
 
 class LiveISE(ISEConnection):
     name = "live"
@@ -250,7 +258,11 @@ def live_ise_adapter():
         from bandwidth.ise_shared import SharedISE
 
         return SharedISE()
-    raise ISEError("ISE_LIVE_ADAPTER must be contract or cisco-ise-shared")
+    if adapter == CISCO_ISE_ANC:
+        from bandwidth.ise_anc import ANCISE
+
+        return ANCISE()
+    raise ISEError("ISE_LIVE_ADAPTER must be contract, cisco-ise-shared, or cisco-ise-anc")
 
 
 def ise_adapter():

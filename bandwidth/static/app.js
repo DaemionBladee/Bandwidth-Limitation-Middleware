@@ -503,12 +503,15 @@ function applySnapshot(data) {
   $('#loading-state').hidden = true;
   $('#main-content').removeAttribute('aria-busy');
   const mock = data.status.ise_mode === 'mock';
-  setText('#integration-title', mock ? 'Mock ISE · local simulation' : 'Live ISE adapter selected');
+  const anc = data.status.enforcement_adapter === 'cisco-ise-anc';
+  setText('#integration-title', mock ? 'Mock ISE · local simulation' : anc ? 'Cisco ISE ANC' : 'Live ISE adapter selected');
   setText(
     '#integration-description',
     mock
       ? 'Mock confirmations are simulated. No live network enforcement.'
-      : 'Only verified active-session readback confirms enforcement.',
+      : anc
+        ? 'Policy assignments and clears are verified in the ISE ANC inventory.'
+        : 'Only verified active-session readback confirms enforcement.',
   );
   setText('#source-badge', `${data.status.accounting_source.toUpperCase()} ACCOUNTING`);
   setText('#accounting-mode', data.status.accounting_source.toUpperCase());
