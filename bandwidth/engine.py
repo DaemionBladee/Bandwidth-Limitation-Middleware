@@ -8,6 +8,7 @@ from bandwidth.models import (
     Audit,
     EnforcementState,
     Period,
+    Policy,
     PolicyVersion,
     UsageReset,
     User,
@@ -24,8 +25,8 @@ def lock_user(db, user_id):
     return user
 
 
-def effective_assignment(db, user_id, at):
-    return db.scalar(
+def effective_assignment(db, user_id, at, *, include_archived=True):
+    query = (
         select(Assignment)
         .where(
             Assignment.user_id == user_id,
@@ -36,6 +37,11 @@ def effective_assignment(db, user_id, at):
         .order_by(Assignment.effective_from.desc(), Assignment.id.desc())
         .limit(1)
     )
+    if not include_archived:
+        query = query.join(PolicyVersion, Assignment.version_id == PolicyVersion.id).join(Policy).where(
+            Policy.archived_at.is_(None)
+        )
+    return db.scalar(query)
 
 
 def assignment_window(spec, assignment, at):
@@ -108,14 +114,16 @@ def quota_window(db, user_id, spec, assignment, at):
 def evaluate(db, user_id, at=None):
     now = at or utcnow()
     lock_user(db, user_id)
-    assignment = effective_assignment(db, user_id, now)
-    if not assignment:
+    assignment = effective_assignment(db, user_id, now, include_archived=False)
+    state = db.get(EnforcementState, user_id)
+    if not assignment and not state:
         return None, None, None
-    version = db.get(PolicyVersion, assignment.version_id)
+    # A subscriber whose plan was removed still needs its previous enforcement released.
+    version = db.get(PolicyVersion, assignment.version_id if assignment else state.desired["version_id"])
     spec = PolicySpec.model_validate(version.spec)
-    bounds = quota_window(db, user_id, spec, assignment, now)
-    period = ensure_period(db, user_id, version, bounds)
-    if not assignment.enabled or not spec.enabled:
+    bounds = quota_window(db, user_id, spec, assignment, now) if assignment else None
+    period = ensure_period(db, user_id, version, bounds) if bounds else None
+    if not assignment or not assignment.enabled or not spec.enabled:
         mode = "NORMAL"
     elif period:
         mode = "LIMITED" if period.used_bytes >= spec.quota_bytes else "NORMAL"
@@ -132,7 +140,6 @@ def evaluate(db, user_id, at=None):
     if spec.anc_policy_name:
         target["anc_policy_name"] = spec.anc_policy_name
     adapter = settings().enforcement_adapter
-    state = db.get(EnforcementState, user_id)
     if not state:
         state = EnforcementState(user_id=user_id, generation=1, desired=target, adapter=adapter)
         db.add(state)

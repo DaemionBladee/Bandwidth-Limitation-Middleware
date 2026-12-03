@@ -146,7 +146,7 @@ const percent = (user) =>
 const userById = (id) => users.find((user) => user.id === Number(id));
 const hasAttention = (user) => Boolean(user.ise && user.ise.status !== 'confirmed');
 const isLimited = (user) => user.ise?.desired.mode === 'LIMITED';
-const isNormal = (user) => user.ise?.desired.mode === 'NORMAL';
+const isNormal = (user) => Boolean(user.policy) && user.ise?.desired.mode === 'NORMAL';
 const initials = (username) =>
   username
     .split(/[@.\s_-]/)
@@ -561,7 +561,7 @@ function renderMetrics() {
     ['Normal', users.filter((u) => isNormal(u) && !hasAttention(u)).length, 'var(--chart-download)', 'normal'],
     ['Limited', users.filter((u) => isLimited(u) && !hasAttention(u)).length, 'var(--amber)', 'limited'],
     ['Pending / failed', users.filter(hasAttention).length, 'var(--violet)', 'pending'],
-    ['Unassigned', users.filter((u) => !u.ise).length, 'var(--chart-unassigned)', 'unassigned'],
+    ['Unassigned', users.filter((u) => !u.policy && !hasAttention(u)).length, 'var(--chart-unassigned)', 'unassigned'],
   ];
   let cursor = 0;
   const gradient = groups
@@ -1138,13 +1138,16 @@ function confirmPolicyRemoval(policyId) {
   const { spec, assigned_subscribers: subscribers } = policyToRemove;
   const blocker = snapshot.default_plan?.policy_id === policyId
     ? 'Choose another default plan or remove the default first.'
-    : subscribers > 0
-      ? 'Reassign subscribers with current or scheduled use of this policy before removing it.'
+    : subscribers > 0 && !can('assignments.update')
+      ? 'Removing this policy requires permission to change subscriber assignments.'
       : '';
+  const endpointChange = usesANC(spec)
+    ? 'The worker will clear ANC assignments managed by this middleware when the device no longer requires them.'
+    : 'The worker will restore the normal profile for subscribers whose quota plan ends.';
   setText('#policy-remove-title', blocker ? 'Policy in use' : 'Remove policy?');
   setText('#policy-remove-description', blocker
     ? `“${spec.name}” is in use. ${blocker}`
-    : `Remove “${spec.name}” from the library? Usage and change history will be kept.${usesANC(spec) ? ' Its ANC policy stays available in Cisco ISE.' : ''}`);
+    : `Remove “${spec.name}” from the library? Current and scheduled assignments for this plan will end. ${endpointChange} Usage and change history will be kept.`);
   setText('#policy-remove-cancel', blocker ? 'Close' : 'Cancel');
   $('#policy-remove-confirm').hidden = Boolean(blocker);
   openDialog('#policy-remove-dialog');
@@ -1804,7 +1807,7 @@ formHandler('#policy-remove-form', async () => {
   const { id, revision } = policyToRemove;
   await api(`/policies/${id}?expected_revision=${revision}`, { method: 'DELETE' });
   $('#policy-remove-dialog').close();
-  toast('Policy removed from the library');
+  toast('Policy removed. Check Subscribers for endpoint enforcement status.');
   await syncSnapshot();
   $('#policy-search').focus();
 });

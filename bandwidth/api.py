@@ -245,7 +245,12 @@ def latest_version(db, policy_id):
 
 
 def policy_views(db):
-    references = dict(db.execute(policy_references(utcnow())).all())
+    counts = (
+        current_or_scheduled_assignments(utcnow())
+        .with_only_columns(PolicyVersion.policy_id, func.count(Assignment.user_id.distinct()))
+        .group_by(PolicyVersion.policy_id)
+    )
+    references = dict(db.execute(counts).all())
     return [
         {
             "id": row.id,
@@ -257,15 +262,14 @@ def policy_views(db):
     ]
 
 
-def policy_references(now):
+def current_or_scheduled_assignments(now):
     return (
-        select(PolicyVersion.policy_id, func.count(Assignment.user_id.distinct()))
-        .join(Assignment, Assignment.version_id == PolicyVersion.id)
+        select(Assignment)
+        .join(PolicyVersion, Assignment.version_id == PolicyVersion.id)
         .where(
             Assignment.cancelled.is_(False),
             (Assignment.effective_until.is_(None)) | (Assignment.effective_until > now),
         )
-        .group_by(PolicyVersion.policy_id)
     )
 
 
@@ -432,14 +436,9 @@ def edit_policy(policy_id: int, body: PolicyEdit, actor=Depends(require_permissi
             default.revision += 1
         db.flush()
         ids = db.scalars(
-            select(Assignment.user_id)
-            .join(PolicyVersion, Assignment.version_id == PolicyVersion.id)
-            .where(
-                PolicyVersion.policy_id == policy_id,
-                Assignment.cancelled.is_(False),
-                Assignment.effective_from <= now,
-                (Assignment.effective_until.is_(None)) | (Assignment.effective_until > now),
-            )
+            current_or_scheduled_assignments(now)
+            .with_only_columns(Assignment.user_id)
+            .where(PolicyVersion.policy_id == policy_id, Assignment.effective_from <= now)
             .distinct()
             .order_by(Assignment.user_id)
         ).all()
@@ -459,9 +458,39 @@ def edit_policy(policy_id: int, body: PolicyEdit, actor=Depends(require_permissi
         return {"id": policy_id, "revision": new.revision, "affected_users": ids}
 
 
+def retire_policy_assignments(db, user_id, policy_id, now):
+    assignments = db.scalars(
+        current_or_scheduled_assignments(now)
+        .where(Assignment.user_id == user_id, PolicyVersion.policy_id == policy_id)
+    ).all()
+    current = effective_assignment(db, user_id, now)
+    cancelled_starts = set()
+    for assignment in assignments:
+        if assignment.effective_from > now:
+            assignment.cancelled = True
+            cancelled_starts.add(assignment.effective_from)
+        else:
+            assignment.effective_until = now
+
+    if current and current.effective_until in cancelled_starts:
+        # A scheduled change shortened this assignment. Keep it until the next remaining change.
+        db.flush()
+        current.effective_until = db.scalar(
+            select(func.min(Assignment.effective_from)).where(
+                Assignment.user_id == user_id,
+                Assignment.cancelled.is_(False),
+                Assignment.effective_from > now,
+            )
+        )
+    evaluate(db, user_id, now)
+
+
 @app.delete("/api/policies/{policy_id}", status_code=204)
 def remove_policy(
-    policy_id: int, expected_revision: int = Query(ge=1), actor=Depends(require_permission("policies.delete"))
+    policy_id: int,
+    request: Request,
+    expected_revision: int = Query(ge=1),
+    actor=Depends(require_permission("policies.delete")),
 ):
     with transaction() as db:
         default = lock_default(db)
@@ -471,12 +500,25 @@ def remove_policy(
             raise HTTPException(409, "The policy changed. Review the latest version before removing it.")
         if default.policy_id == policy_id:
             raise HTTPException(409, "Choose another default plan or remove the default before removing this policy.")
+        version_ids = select(PolicyVersion.id).where(PolicyVersion.policy_id == policy_id)
+        # Include stale enforcement from a plan that ended before the worker caught up.
+        enforcement_users = select(EnforcementState.user_id).where(
+            EnforcementState.desired["version_id"].as_integer().in_(version_ids)
+        )
+        affected = (
+            current_or_scheduled_assignments(utcnow())
+            .with_only_columns(Assignment.user_id)
+            .where(PolicyVersion.policy_id == policy_id)
+            .union(enforcement_users)
+        )
+        ids = db.scalars(select(User.id).where(User.id.in_(affected)).order_by(User.id).with_for_update()).all()
+        if ids and "assignments.update" not in request.state.principal.permissions:
+            raise HTTPException(403, "Removing this policy also requires permission to change subscriber assignments.")
         now = utcnow()
-        references = db.execute(policy_references(now).where(PolicyVersion.policy_id == policy_id)).first()
-        if references:
-            raise HTTPException(409, "Reassign subscribers with current or scheduled use before removing this policy.")
         policy.archived_at = now
-        audit(db, actor, "policy.delete", f"policy:{policy_id}", before=version.spec)
+        for user_id in ids:
+            retire_policy_assignments(db, user_id, policy_id, now)
+        audit(db, actor, "policy.delete", f"policy:{policy_id}", before=version.spec, after={"affected_users": ids})
 
 
 @app.post("/api/users", status_code=201)

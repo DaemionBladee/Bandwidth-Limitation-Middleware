@@ -36,7 +36,7 @@ PERMISSION_OPTIONS = [
     {
         "code": "policies.delete",
         "label": "Remove policies",
-        "description": "Remove unused quota policies from the library.",
+        "description": "Remove quota policies from the library. Removing an assigned policy also requires assignment access.",
     },
     {
         "code": "default_plan.create",
