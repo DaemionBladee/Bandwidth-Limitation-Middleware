@@ -8,9 +8,9 @@ middleware, including MACs that are offline. The regular ISE authorization polic
 ## Prepare and test ISE
 
 1. Enable Adaptive Network Control in ISE. Under **Operations → Adaptive Network Control**, create a
-   dedicated ANC policy such as `MW-Quota-Limited` with the `QUARANTINE` action. This action makes ISE
-   reevaluate the session against your authorization rules. Configure matching authorization results in the
-   existing Wi-Fi policy set so it keeps the intended access and applies the predefined Huawei rates.
+   dedicated ANC policy such as `MW-Quota-Limited` with a single `REAUTHENTICATE` or `QUARANTINE` action.
+   Configure matching authorization results in the existing Wi-Fi policy set so the session keeps the
+   intended access and receives the predefined Huawei rates.
    Choose the ANC policy condition in ISE Conditions Studio and match the exact ANC policy name. Keep this
    rule above the existing normal Wi-Fi rule and within the intended Wi-Fi scope. Use an Access Accept
    authorization profile with the supported rate attributes. The Huawei device applies the rates.
@@ -44,7 +44,8 @@ ISE_CONTRACT_FILE=/absolute/path/to/bandwidth-middleware/data/ise-anc.json
 
 Use the certificate hostname and ensure that it resolves from the middleware PC. The API account needs read
 access to the ERS version, ANC policies and assignments, and MnT ActiveList. Live operation also requires
-permission to apply and clear ANC assignments. ISE performs the needed session update as part of ANC.
+permission to apply and clear ANC assignments. Use an ERS Admin account for these writes. ISE performs the
+needed session update as part of ANC.
 
 ```sh
 uv run --locked --python 3.12 python -m bandwidth.cli ise-preflight --username 'pilot-user'

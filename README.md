@@ -38,7 +38,7 @@ Open [the dashboard](http://127.0.0.1:8000/) and sign in as `admin`. The [health
 
 ## Cisco ISE and rsyslog
 
-The [CachyOS pilot guide](docs/cachyos-rsyslog-ise.md) covers the TCP collectors, a local accounting smoke test, native ISE log capture, and live ISE preflight.
+The [CachyOS accounting guide](docs/cachyos-rsyslog-ise.md) covers the TCP collectors and native ISE log capture. The [ANC quota pilot](docs/cachyos-ise-anc-quota.md) covers live Cisco ISE speed enforcement.
 
 ## Daily development
 

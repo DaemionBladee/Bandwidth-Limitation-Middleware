@@ -6,11 +6,11 @@ from xml.etree import ElementTree as ET
 
 from bandwidth.ise import ISEError
 
-MNT = "/admin/API/mnt"
-XML = {"Accept": "application/xml", "Cache-Control": "no-cache"}
-
-
-def xml_root(response, tag):
+def active_rows(client):
+    response = client.get(
+        "/admin/API/mnt/Session/ActiveList",
+        headers={"Accept": "application/xml", "Cache-Control": "no-cache"},
+    )
     response.raise_for_status()
     body = response.content.decode("utf-8-sig")
     if re.search(r"<!DOCTYPE|<!ENTITY", body, flags=re.IGNORECASE):
@@ -18,13 +18,8 @@ def xml_root(response, tag):
     root = ET.fromstring(body)
     for item in root.iter():
         item.tag = item.tag.rsplit("}", 1)[-1]
-    if root.tag != tag:
+    if root.tag != "activeList":
         raise ISEError("Unexpected Cisco ISE Monitoring XML response")
-    return root
-
-
-def active_rows(client):
-    root = xml_root(client.get(f"{MNT}/Session/ActiveList", headers=XML), "activeList")
     rows = root.findall("activeSession")
     count = root.get("noOfActiveSession")
     if count is not None and int(count) != len(rows):

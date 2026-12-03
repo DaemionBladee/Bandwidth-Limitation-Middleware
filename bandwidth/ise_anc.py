@@ -5,7 +5,6 @@ from datetime import timedelta
 from pathlib import Path
 from typing import Literal
 from urllib.parse import quote, urlsplit
-from uuid import UUID
 from xml.etree.ElementTree import ParseError
 
 import httpx
@@ -22,6 +21,7 @@ from bandwidth.queue import enqueue
 
 ENDPOINTS = "/ers/config/ancendpoint"
 POLICIES = "/ers/config/ancpolicy/name"
+REAUTH_ACTIONS = {"REAUTHENTICATE", "QUARANTINE"}
 READ_ERRORS = (httpx.HTTPError, ParseError, KeyError, ValueError, TypeError, AttributeError)
 
 
@@ -52,6 +52,18 @@ class ANCContract(BaseModel):
 def mac_address(value):
     mac = station_mac(value or "")
     return mac.upper() if mac else None
+
+
+def endpoint_id_for(row):
+    endpoint_id = row["id"]
+    if (
+        not isinstance(endpoint_id, str)
+        or not endpoint_id.strip()
+        or endpoint_id in (".", "..")
+        or any(char in "/\\" or ord(char) < 32 or ord(char) == 127 for char in endpoint_id)
+    ):
+        raise ISEError("Cisco ISE returned an invalid ANC endpoint ID")
+    return endpoint_id
 
 
 def appliance_key(config):
@@ -117,8 +129,14 @@ class ANCISE(ISEConnection):
         response.raise_for_status()
         body = response.json()
         policy = body.get("ANCPolicy", body.get("ErsAncPolicy"))
-        if policy["name"] != name or set(policy["actions"]) != {"QUARANTINE"}:
-            raise ISEError("The mapped ANC policy must exist and have only the QUARANTINE action")
+        actions = policy["actions"]
+        if (
+            policy["name"] != name
+            or not isinstance(actions, list)
+            or len(actions) != 1
+            or actions[0] not in REAUTH_ACTIONS
+        ):
+            raise ISEError("The mapped ANC policy must exist and use REAUTHENTICATE or QUARANTINE as its only action")
 
     def enrolled_devices(self, client, username):
         owners = defaultdict(set)
@@ -145,16 +163,16 @@ class ANCISE(ISEConnection):
             result = response.json()["SearchResult"]
             rows = result.get("resources") or []
             for row in rows:
-                endpoint_id = UUID(row["id"])
+                endpoint_id = endpoint_id_for(row)
                 if endpoint_id in seen:
                     raise ISEError("Cisco ISE returned duplicate entries in the ANC inventory")
                 seen.add(endpoint_id)
                 if "macAddress" not in row or "policyName" not in row:
-                    detail = client.get(f"{ENDPOINTS}/{endpoint_id}")
+                    detail = client.get(f"{ENDPOINTS}/{quote(endpoint_id, safe='')}")
                     detail.raise_for_status()
                     body = detail.json()
                     row = body.get("ANCEndpoint", body.get("ErsAncEndpoint"))
-                    if UUID(row["id"]) != endpoint_id:
+                    if endpoint_id_for(row) != endpoint_id:
                         raise ISEError("Cisco ISE returned a different ANC endpoint")
                 mac = mac_address(row["macAddress"])
                 policy = row["policyName"]
@@ -252,14 +270,14 @@ class ANCISE(ISEConnection):
                 raise ISEError("An active device MAC belongs to more than one ISE username")
             return False
         current = self.assignments(client)
-        errors = []
+        conflicts, write_errors = [], []
         changed = False
 
         for mac, row in sorted(retire.items()):
             if current.get(mac) == row.policy_name:
                 changed = True
                 if error := self.change(client, "clear", mac, row.policy_name):
-                    errors.append(error)
+                    write_errors.append((mac, row.policy_name, False, error))
 
         # A policy change clears the old assignment before a retry applies the new one.
         to_apply = targets - retire.keys()
@@ -268,23 +286,26 @@ class ANCISE(ISEConnection):
         for mac in sorted(to_apply):
             if mac in current:
                 if mac not in owned or current[mac] != policy:
-                    errors.append("An active device already has an ANC policy managed outside this quota")
+                    conflicts.append("An active device already has an ANC policy managed outside this quota")
                 continue
             if mac not in owned:
                 if db.get(ANCManagedEndpoint, (self.origin, mac)):
-                    errors.append("An active device is still tracked under another quota account")
+                    conflicts.append("An active device is still tracked under another quota account")
                     continue
                 self.reserve(mac, username, policy)
             changed = True
             if error := self.change(client, "apply", mac, policy):
-                errors.append(error)
+                write_errors.append((mac, policy, True, error))
 
         verified = self.assignments(client) if changed else current
         for mac, row in retire.items():
             if verified.get(mac) != row.policy_name:
                 db.delete(row)
-        if errors:
-            raise ISEError(errors[0])
+        if conflicts:
+            raise ISEError(conflicts[0])
+        for mac, name, expected_present, error in write_errors:
+            if (verified.get(mac) == name) != expected_present:
+                raise ISEError(error)
         if active & moved:
             raise ISEError("An active device MAC belongs to more than one ISE username")
         if any(verified.get(mac) == row.policy_name for mac, row in retire.items()):

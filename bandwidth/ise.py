@@ -8,7 +8,7 @@ from urllib.parse import quote, urlsplit
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from bandwidth.config import CISCO_ISE_ANC, CISCO_ISE_SHARED, settings
+from bandwidth.config import CISCO_ISE_ANC, settings
 from bandwidth.models import MockISEState
 
 
@@ -254,15 +254,11 @@ def live_ise_adapter():
     adapter = settings().ise_live_adapter
     if adapter == "contract":
         return LiveISE()
-    if adapter == CISCO_ISE_SHARED:
-        from bandwidth.ise_shared import SharedISE
-
-        return SharedISE()
     if adapter == CISCO_ISE_ANC:
         from bandwidth.ise_anc import ANCISE
 
         return ANCISE()
-    raise ISEError("ISE_LIVE_ADAPTER must be contract, cisco-ise-shared, or cisco-ise-anc")
+    raise ISEError("ISE_LIVE_ADAPTER must be contract or cisco-ise-anc")
 
 
 def ise_adapter():
