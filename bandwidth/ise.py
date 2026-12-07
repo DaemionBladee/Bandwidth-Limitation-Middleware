@@ -13,6 +13,8 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from bandwidth.config import CISCO_ISE_ANC, settings
 from bandwidth.models import MockISEState
 
+ERS_JSON_HEADERS = {"Accept": "application/json", "Content-Type": "application/json"}
+
 
 class ISEError(Exception):
     pass
@@ -203,7 +205,7 @@ class ISEConnection:
         )
 
     def check_cisco_version(self, client, version, patch):
-        response = client.get("/ers/config/op/systemconfig/iseversion")
+        response = client.get("/ers/config/op/systemconfig/iseversion", headers=ERS_JSON_HEADERS)
         response.raise_for_status()
         result = response.json()["OperationResult"]["resultValue"]
         values = {row["name"].strip().casefold(): str(row["value"]).strip() for row in result}

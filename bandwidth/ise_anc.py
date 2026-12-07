@@ -13,7 +13,7 @@ from sqlalchemy import func, select
 
 from bandwidth.config import CISCO_ISE_ANC, settings
 from bandwidth.db import transaction, utcnow
-from bandwidth.ise import ISEConnection, ISEError
+from bandwidth.ise import ERS_JSON_HEADERS, ISEConnection, ISEError
 from bandwidth.ise_accounting import station_mac
 from bandwidth.ise_mnt import active_rows, nas_addresses
 from bandwidth.models import ANCManagedEndpoint, EnforcementState, ISEEndpointSession, User
@@ -80,7 +80,7 @@ def ers_resources(client, path):
     seen = set()
     page = 1
     while True:
-        response = client.get(path, params={"page": page, "size": 100})
+        response = client.get(path, params={"page": page, "size": 100}, headers=ERS_JSON_HEADERS)
         response.raise_for_status()
         result = response.json()["SearchResult"]
         rows = result.get("resources") or []
@@ -160,7 +160,7 @@ class ANCISE(ISEConnection):
         self.rates = {(r.download_kbps, r.upload_kbps): r.policy_name for r in self.contract.limited_rates}
 
     def policy_action(self, client, name):
-        response = client.get(f"{POLICIES}/{quote(name, safe='')}")
+        response = client.get(f"{POLICIES}/{quote(name, safe='')}", headers=ERS_JSON_HEADERS)
         response.raise_for_status()
         body = response.json()
         policy = body.get("ANCPolicy", body.get("ErsAncPolicy"))
@@ -206,7 +206,7 @@ class ANCISE(ISEConnection):
         for row in ers_resources(client, ENDPOINTS):
             if "macAddress" not in row or "policyName" not in row:
                 endpoint_id = anc_resource_id(row)
-                detail = client.get(f"{ENDPOINTS}/{quote(endpoint_id, safe='')}")
+                detail = client.get(f"{ENDPOINTS}/{quote(endpoint_id, safe='')}", headers=ERS_JSON_HEADERS)
                 detail.raise_for_status()
                 body = detail.json()
                 row = body.get("ANCEndpoint", body.get("ErsAncEndpoint"))
@@ -230,7 +230,7 @@ class ANCISE(ISEConnection):
         else:
             payload = {"ErsAncEndpoint": values}
         try:
-            response = client.put(f"{ENDPOINTS}/{action}", json=payload)
+            response = client.put(f"{ENDPOINTS}/{action}", headers=ERS_JSON_HEADERS, json=payload)
             response.raise_for_status()
         except httpx.HTTPStatusError as exc:
             return f"Cisco ISE ANC {action} returned HTTP {exc.response.status_code}"
@@ -247,26 +247,30 @@ class ANCISE(ISEConnection):
             ))
 
     def preflight(self, username):
+        stage = "reading the ERS version"
         try:
             with self.client() as client:
                 self.check_cisco_version(client, self.contract.version, self.contract.patch)
+                stage = "reading ANC policies"
                 policies = {self.contract.policy_name} if self.contract.policy_name else set(self.rates.values())
                 for policy in sorted(policies):
                     self.check_policy(client, policy)
                 if not policies and not self.policy_catalog(client):
                     raise ISEError("ISE preflight found no compatible ANC policies")
+                stage = "reading MnT active sessions"
                 active, owners = self.enrolled_devices(client, username)
                 if not active:
                     raise ISEError("ISE preflight requires an active pilot device on a configured NAS")
                 if any(owners[mac] != {username} for mac in active):
                     raise ISEError("ISE preflight found a pilot MAC shared by different usernames")
+                stage = "reading ANC endpoint assignments"
                 assigned = self.assignments(client)
                 if active & assigned.keys():
                     raise ISEError("Clear existing ANC assignments from pilot devices before starting the pilot")
         except httpx.HTTPStatusError as exc:
-            raise ISEError(f"Cisco ISE ANC preflight returned HTTP {exc.response.status_code}") from None
+            raise ISEError(f"Cisco ISE ANC preflight returned HTTP {exc.response.status_code} while {stage}") from None
         except READ_ERRORS as exc:
-            raise ISEError(f"Cisco ISE ANC preflight failed ({type(exc).__name__})") from None
+            raise ISEError(f"Cisco ISE ANC preflight failed while {stage} ({type(exc).__name__})") from None
 
     def reconcile(self, db, user, desired, *, reported_sessions=()):
         policy = None
