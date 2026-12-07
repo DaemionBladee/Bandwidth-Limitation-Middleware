@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="light dark" />
-    <meta name="theme-color" content="#142632" />
+    <meta name="theme-color" content="#ffffff" />
     <title>Bandwidth Engine</title>
     <link rel="icon" href="/static/favicon.svg" />
     <link rel="stylesheet" href="/static/styles.css" />
@@ -99,7 +99,7 @@
     <main id="login-view" class="login-wrap">
       <form id="login-form" class="login-card">
         <div class="login-brand">
-          <span class="brand-icon" aria-hidden="true">b<span>e</span></span>
+          <span class="brand-icon" aria-hidden="true"><svg><use href="#i-activity" /></svg></span>
           <span>Bandwidth Engine</span>
           <button type="button" class="icon-button" data-theme-toggle aria-label="Switch to dark theme">
             <svg aria-hidden="true"><use href="#i-moon" /></svg>
@@ -133,10 +133,10 @@
     <div id="app-view" hidden>
       <a class="skip-link" href="#main-content">Skip to content</a>
       <aside class="sidebar">
-        <a href="#overview" class="brand"
-          ><span class="brand-icon" aria-hidden="true">b<span>e</span></span
-          ><span>Bandwidth<span class="brand-sub">ENGINE</span></span></a
-        >
+        <a href="#overview" class="brand">
+          <span class="brand-icon" aria-hidden="true"><svg><use href="#i-activity" /></svg></span>
+          <span>Bandwidth Engine</span>
+        </a>
         <nav aria-label="Main navigation">
           <button class="nav-item active" data-tab="overview" aria-label="Overview" title="Overview">
             <svg><use href="#i-overview" /></svg><span>Overview</span></button
@@ -167,7 +167,9 @@
       </aside>
       <main id="main-content" tabindex="-1">
         <header class="topbar">
-          <strong id="breadcrumb" class="breadcrumb">Overview</strong>
+          <div class="integration-state">
+            <strong id="integration-title">Checking integration</strong>
+          </div>
           <div class="topbar-actions">
             <span id="live-status" class="live-pill connecting" role="status"
               ><span></span><b>Connecting</b></span
@@ -186,10 +188,13 @@
               <p id="page-description" class="muted">Track quota usage and enforcement across subscribers.</p>
             </div>
             <div class="actions">
-              <button id="new-user" disabled data-permission="subscribers.create" data-page-action="overview subscribers" class="secondary">
+              <button id="new-user" disabled data-permission="subscribers.create" data-page-action="subscribers" class="primary">
                 <svg><use href="#i-user-plus" /></svg>Add subscriber</button
-              ><button id="new-policy" disabled data-permission="policies.create" data-page-action="overview policies" class="primary">
+              ><button id="new-policy" disabled data-permission="policies.create" data-page-action="policies" class="primary">
                 <svg><use href="#i-plus" /></svg>New quota plan
+              </button>
+              <button id="new-admin" data-admin-only data-page-action="admins" class="primary">
+                <svg><use href="#i-user-plus" /></svg>Create account
               </button>
             </div>
           </div>
@@ -198,72 +203,31 @@
             Live connection interrupted. Your last received data is shown. Reconnecting automatically…
             <button id="reconnect" class="text-button">Reconnect now</button>
           </div>
-          <div class="environment-strip">
-            <span id="environment-icon" class="environment-icon"
-              ><svg><use href="#i-flask" /></svg
-            ></span>
-            <div>
-              <strong id="integration-title">Checking integrations</strong
-              ><span id="integration-description">Connecting to your workspace…</span>
-            </div>
-            <span id="source-badge" class="badge neutral"></span>
-          </div>
           <p id="account-access-note" class="info-callout" hidden></p>
-          <div id="loading-state" class="skeleton-grid" aria-label="Loading workspace">
-            <span></span><span></span><span></span><span></span>
-          </div>
+          <p id="loading-state" class="loading-state" role="status">Loading dashboard…</p>
           <section id="overview-tab" hidden>
-            <div id="overview-metrics" class="stat-grid">
-              <article class="stat">
-                <div class="stat-top">
-                  <p>Total subscribers</p>
-                  <span class="stat-icon teal"
-                    ><svg><use href="#i-users" /></svg
-                  ></span>
-                </div>
-                <strong id="stat-users">0</strong>
-                <div class="stat-footer">
-                  <span id="stat-assigned" class="positive">0 assigned</span>
-                  <a id="stat-endpoints" class="text-button" href="#endpoints">ISE endpoints</a>
-                </div>
-              </article>
-              <article class="stat">
-                <div class="stat-top">
-                  <p>Quota usage</p>
-                  <span class="stat-icon blue"
-                    ><svg><use href="#i-transfer" /></svg
-                  ></span>
-                </div>
-                <strong id="stat-usage">0 GB</strong>
-                <div class="stat-footer">
-                  <span id="stat-upload">↑ 0 GB</span><span id="stat-download">↓ 0 GB</span>
-                </div>
-              </article>
-              <article class="stat">
-                <div class="stat-top">
-                  <p>Limited subscribers</p>
-                  <span class="stat-icon amber"
-                    ><svg><use href="#i-gauge" /></svg
-                  ></span>
-                </div>
-                <strong id="stat-limited">0</strong>
-                <div class="stat-footer">
-                  <span class="mini-line amber-line"></span><small>requested limited profile</small>
-                </div>
-              </article>
-              <article class="stat">
-                <div class="stat-top">
-                  <p>Needs attention</p>
-                  <span class="stat-icon violet"
-                    ><svg><use href="#i-activity" /></svg
-                  ></span>
-                </div>
-                <strong id="stat-pending">0</strong>
-                <div class="stat-footer">
-                  <span id="stat-failed">0 failed</span><small>pending or failed enforcement</small>
-                </div>
-              </article>
-            </div>
+            <dl id="overview-metrics" class="metrics">
+              <div>
+                <dt>Total subscribers</dt>
+                <dd id="stat-users">0</dd>
+                <dd class="metric-context"><span id="stat-assigned">0 assigned</span><a id="stat-endpoints" href="#endpoints">Endpoints</a></dd>
+              </div>
+              <div>
+                <dt>Quota usage</dt>
+                <dd id="stat-usage">0 B</dd>
+                <dd class="metric-context"><span id="stat-upload">Upload 0 B</span><span id="stat-download">Download 0 B</span></dd>
+              </div>
+              <div>
+                <dt>Limited subscribers</dt>
+                <dd id="stat-limited">0</dd>
+                <dd class="metric-context">Requested limited profile</dd>
+              </div>
+              <div>
+                <dt>Needs attention</dt>
+                <dd id="stat-pending">0</dd>
+                <dd class="metric-context" id="stat-failed">0 failed</dd>
+              </div>
+            </dl>
             <div id="overview-charts" class="chart-grid">
               <section class="panel traffic-panel">
                 <div class="panel-heading">
@@ -285,48 +249,25 @@
                   </div>
                 </div>
                 <div class="traffic-chart">
-                  <div class="chart-gridlines" aria-hidden="true">
-                    <span></span><span></span><span></span><span></span>
+                  <div id="chart-scale" class="chart-scale" aria-hidden="true"><span></span><span></span><span>0 B</span></div>
+                  <div class="chart-plot">
+                    <div class="chart-gridlines" aria-hidden="true"><span></span><span></span><span></span></div>
+                    <div id="traffic-bars" class="traffic-bars" role="group" aria-label="Daily traffic"></div>
                   </div>
-                  <div
-                    id="traffic-bars"
-                    class="traffic-bars"
-                    role="group"
-                    aria-label="Daily traffic chart"
-                  ></div>
-                  <div id="traffic-empty" class="chart-empty" hidden>
-                    <svg><use href="#i-activity" /></svg><strong>No usage recorded yet</strong
-                    ><span>Accounting records will appear here as they arrive.</span>
-                  </div>
+                  <p id="traffic-empty" class="chart-empty" hidden>No usage recorded for this view.</p>
                 </div>
                 <div id="chart-selection" class="chart-caption">
                   Includes recorded traffic from earlier allowances.
                 </div>
               </section>
-              <section class="panel mode-panel">
+              <section class="panel mode-panel" aria-labelledby="enforcement-heading">
                 <div class="panel-heading">
-                  <div>
-                    <h2>Enforcement overview</h2>
-                    <p>Current subscriber states</p>
-                  </div>
-                  <svg class="muted icon"><use href="#i-shield" /></svg>
+                  <div><h2 id="enforcement-heading">Enforcement status</h2><p>Latest result by subscriber</p></div>
                 </div>
-                <div class="donut-wrap">
-                  <div id="mode-donut" class="mode-donut">
-                    <div><strong id="donut-total">0</strong><span>subscribers</span></div>
-                  </div>
-                </div>
-                <div id="mode-legend" class="mode-legend"></div>
+                <dl id="mode-legend" class="mode-legend"></dl>
               </section>
             </div>
-            <section id="subscribers-panel" class="panel subscribers-panel">
-              <div class="panel-heading">
-                <div class="heading-with-count">
-                  <h2>Subscribers</h2>
-                  <span id="subscriber-count" class="count-badge">0</span>
-                </div>
-                <span id="last-updated" class="last-updated">Waiting for data</span>
-              </div>
+            <section id="subscribers-panel" class="panel" aria-labelledby="page-title">
               <div class="subscriber-toolbar">
                 <label class="search-field"
                   ><svg><use href="#i-search" /></svg
@@ -334,15 +275,17 @@
                     id="subscriber-search"
                     type="search"
                     placeholder="Search subscribers or policies…"
-                    aria-label="Search subscribers" /></label
-                ><label class="sort-field"
+                    aria-label="Search subscribers" /></label>
+                <div class="subscriber-controls">
+                  <span id="last-updated" class="last-updated">Waiting for data</span>
+                  <label class="sort-field"
                   ><svg><use href="#i-sort" /></svg
                   ><select id="subscriber-sort" aria-label="Sort subscribers">
                     <option value="name">Name A–Z</option>
                     <option value="usage">Highest usage</option>
                     <option value="reset">Next reset</option>
-                  </select></label
-                >
+                  </select></label>
+                </div>
               </div>
               <div class="filter-strip" role="group" aria-label="Subscriber filters">
                 <button class="filter-chip active" data-filter="all" aria-pressed="true">
@@ -373,9 +316,6 @@
                 </table>
               </div>
               <div id="users-empty" class="empty-state" hidden>
-                <span class="empty-icon"
-                  ><svg><use href="#i-users" /></svg
-                ></span>
                 <h3>No subscribers yet</h3>
                 <p>Add a subscriber, then assign a policy to start monitoring their allowance.</p>
                 <button id="empty-add-user" data-permission="subscribers.create" class="secondary">
@@ -383,9 +323,6 @@
                 </button>
               </div>
               <div id="search-empty" class="empty-state" hidden>
-                <span class="empty-icon"
-                  ><svg><use href="#i-search" /></svg
-                ></span>
                 <h3>No matching subscribers</h3>
                 <p>Try a different name or clear your filters.</p>
                 <button id="clear-filters" class="text-button">Clear filters</button>
@@ -408,14 +345,6 @@
                   <span id="accounting-mode" class="badge neutral"></span>
                 </div>
                 <div class="panel-body">
-                  <div class="accounting-illustration">
-                    <svg><use href="#i-database" /></svg><span></span><svg><use href="#i-activity" /></svg
-                    ><span></span><svg><use href="#i-shield" /></svg>
-                  </div>
-                  <p class="muted">
-                    Usage records are deduplicated and normalized to bytes. Upload and download both count
-                    toward the quota.
-                  </p>
                   <p id="accounting-schedule" class="muted"></p>
                   <button id="mock-usage" data-permission="accounting.submit" class="secondary">
                     <svg><use href="#i-plus" /></svg>Submit mock usage
@@ -443,120 +372,90 @@
               <p>Connect a device and wait for ISE to send a Start or Interim-Update.</p>
             </div>
             <div id="endpoint-table" class="table-scroll" role="region" aria-label="Connected endpoints" tabindex="0" hidden>
-              <table>
-                <thead>
-                  <tr>
-                    <th scope="col">Subscriber</th>
-                    <th scope="col">Client MAC</th>
-                    <th scope="col">IPv4</th>
-                    <th scope="col">IPv6</th>
-                    <th scope="col">Session transfer</th>
-                    <th scope="col">Last reported</th>
+              <table class="endpoints-table" role="table">
+                <thead role="rowgroup">
+                  <tr role="row">
+                    <th role="columnheader" scope="col">Subscriber</th>
+                    <th role="columnheader" scope="col">Client MAC</th>
+                    <th role="columnheader" scope="col">IPv4</th>
+                    <th role="columnheader" scope="col">IPv6</th>
+                    <th role="columnheader" scope="col">Session transfer</th>
+                    <th role="columnheader" scope="col">Last reported</th>
                   </tr>
                 </thead>
-                <tbody id="endpoint-rows"></tbody>
+                <tbody id="endpoint-rows" role="rowgroup"></tbody>
               </table>
             </div>
             <div class="list-pagination" data-pagination="endpoints" hidden></div>
           </section>
           <section id="policies-tab" hidden>
-            <div id="default-plan-card" class="default-plan-card panel"></div>
+            <section id="default-plan-card" class="default-plan" aria-label="Default quota plan"></section>
             <div class="section-toolbar">
-              <label class="search-field"
-                ><svg><use href="#i-search" /></svg
-                ><input
-                  id="policy-search"
-                  type="search"
-                  aria-label="Search policies"
-                  placeholder="Find a policy…" /></label
-              ><span id="policy-count" class="muted small"></span>
+              <label class="search-field">
+                <svg aria-hidden="true"><use href="#i-search" /></svg>
+                <input id="policy-search" type="search" aria-label="Search policies" placeholder="Search plans…" />
+              </label>
+              <span id="policy-count" class="muted small"></span>
             </div>
-            <div id="policy-grid" class="policy-grid"></div>
-            <div class="list-pagination policy-pagination" data-pagination="policies"></div>
+            <div id="policy-table" class="table-scroll" role="region" aria-label="Quota policies" tabindex="0">
+              <table class="policy-table" role="table">
+                <thead role="rowgroup"><tr role="row">
+                  <th role="columnheader" scope="col">Plan</th>
+                  <th role="columnheader" scope="col">Allowance</th>
+                  <th role="columnheader" scope="col">Enforcement</th>
+                  <th role="columnheader" scope="col">Reset schedule</th>
+                  <th role="columnheader" scope="col" class="numeric">Subscribers</th>
+                  <th role="columnheader" scope="col"><span class="sr-only">Actions</span></th>
+                </tr></thead>
+                <tbody id="policy-grid" role="rowgroup"></tbody>
+              </table>
+            </div>
+            <div id="policy-empty" class="empty-state" hidden></div>
+            <div class="list-pagination" data-pagination="policies"></div>
           </section>
           <section id="audit-tab" hidden>
-            <div class="audit-overview">
-              <article class="panel audit-summary">
-                <span class="stat-icon teal"
-                  ><svg><use href="#i-history" /></svg
-                ></span>
-                <div>
-                  <strong id="audit-total">0</strong><span>recorded changes</span
-                  ><small>Latest 100 retained events</small>
-                </div>
-              </article>
-              <article class="panel audit-summary">
-                <span class="stat-icon blue"
-                  ><svg><use href="#i-users" /></svg
-                ></span>
-                <div>
-                  <strong id="audit-actors">0</strong><span>people & services</span
-                  ><small>Across the displayed history</small>
-                </div>
-              </article>
-              <article class="panel audit-activity">
-                <div>
-                  <h2>Activity over 7 days</h2>
-                  <span id="audit-chart-note" class="muted small"></span>
-                </div>
-                <div
-                  id="audit-chart"
-                  class="audit-chart"
-                  role="group"
-                  aria-label="Change activity by day"
-                ></div>
-              </article>
+            <div class="audit-toolbar">
+              <label class="search-field">
+                <svg aria-hidden="true"><use href="#i-search" /></svg>
+                <input id="audit-search" type="search" aria-label="Search change history" placeholder="Search changes…" />
+              </label>
+              <select id="audit-category" aria-label="Filter changes by category">
+                <option value="all">All categories</option>
+                <option value="plans">Plans &amp; defaults</option>
+                <option value="subscribers">Subscribers</option>
+                <option value="assignments">Assignments</option>
+                <option value="usage">Usage &amp; resets</option>
+                <option value="enforcement">Enforcement</option>
+                <option value="security">Account access</option>
+              </select>
+              <select id="audit-actor" aria-label="Filter changes by actor">
+                <option value="all">Everyone</option>
+              </select>
+              <input id="audit-date" type="date" aria-label="Filter changes by date" />
+              <button id="clear-audit-filters" class="text-button">Clear filters</button>
             </div>
-            <div class="panel">
-              <div class="panel-heading">
-                <div><h2>Change timeline</h2></div>
-                <span id="audit-results" class="badge neutral"></span>
-              </div>
-              <div class="audit-toolbar">
-                <label class="search-field"
-                  ><svg><use href="#i-search" /></svg
-                  ><input
-                    id="audit-search"
-                    type="search"
-                    aria-label="Search change history"
-                    placeholder="Search subscribers, plans, or changes…" /></label
-                ><select id="audit-category" aria-label="Filter changes by category">
-                  <option value="all">All categories</option>
-                  <option value="plans">Plans & defaults</option>
-                  <option value="subscribers">Subscribers</option>
-                  <option value="assignments">Assignments</option>
-                  <option value="usage">Usage & resets</option>
-                  <option value="enforcement">Enforcement</option>
-                  <option value="security">Account access</option></select
-                ><select id="audit-actor" aria-label="Filter changes by actor">
-                  <option value="all">Everyone</option></select
-                ><button id="clear-audit-filters" class="text-button">Clear filters</button>
-              </div>
-              <div id="audit-list" class="audit-list"></div>
-              <div class="list-pagination" data-pagination="audit"></div>
+            <div class="audit-caption">
+              <span id="audit-results" role="status"></span>
+              <span id="audit-range"></span>
             </div>
+            <div class="audit-columns" aria-hidden="true"><span>When</span><span>Change</span><span>Actor</span></div>
+            <div id="audit-list" class="audit-list"></div>
+            <div class="list-pagination" data-pagination="audit"></div>
           </section>
           <section id="admins-tab" hidden>
-            <div class="panel">
-              <div class="panel-heading">
-                <div>
-                  <h2>Website accounts</h2>
-                  <p>Manage Admin and User accounts, assigned permissions, and sign-in access.</p>
-                </div>
-                <button id="new-admin" data-admin-only class="primary">
-                  <svg><use href="#i-user-plus" /></svg>Create account
-                </button>
-              </div>
-              <div class="panel-body">
-                <p class="info-callout">
-                  Admins have full CRUD access and manage login accounts. Users start read-only and receive
-                  only the additional actions selected by an admin. Account changes require your current
-                  password. WLC subscribers are managed separately.
-                </p>
-                <div id="admin-list" class="admin-list"></div>
-              </div>
-              <div class="list-pagination" data-pagination="admins"></div>
+            <div class="table-scroll" role="region" aria-label="Website accounts" tabindex="0">
+              <table class="accounts-table" role="table">
+                <thead role="rowgroup"><tr role="row">
+                  <th role="columnheader" scope="col">Account</th>
+                  <th role="columnheader" scope="col">Role</th>
+                  <th role="columnheader" scope="col">Permissions</th>
+                  <th role="columnheader" scope="col">Sign-in</th>
+                  <th role="columnheader" scope="col"><span class="sr-only">Actions</span></th>
+                </tr></thead>
+                <tbody id="admin-list" role="rowgroup"></tbody>
+              </table>
             </div>
+            <div class="list-pagination" data-pagination="admins"></div>
           </section>
         </div>
       </main>
@@ -590,13 +489,13 @@
         <input name="id" type="hidden" /><input name="revision" type="hidden" />
         <div class="dialog-body">
           <div class="form-grid">
-            <label class="full"
+            <label class="policy-basics"
               >Policy name<input
                 name="name"
                 required
                 maxlength="120"
                 placeholder="e.g. Standard monthly" /></label
-            ><label class="full"
+            ><label class="policy-basics"
               >Quota (GB, decimal)<span class="input-unit"
                 ><input
                   name="quota_gb"
@@ -830,9 +729,6 @@
       <form id="reset-form">
         <div class="dialog-heading">
           <div>
-            <span class="dialog-symbol"
-              ><svg><use href="#i-reset" /></svg
-            ></span>
             <h2 id="reset-dialog-title">Reset subscriber usage?</h2>
           </div>
           <button type="button" class="icon-button close-dialog" aria-label="Close reset confirmation">
@@ -1162,7 +1058,7 @@
         </div>
         <div class="dialog-footer">
           <button type="button" class="secondary close-dialog">Cancel</button
-          ><button type="submit" class="primary">Delete account</button>
+          ><button type="submit" class="primary danger-button">Delete account</button>
         </div>
       </form>
     </dialog>

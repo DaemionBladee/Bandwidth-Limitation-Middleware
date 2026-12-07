@@ -47,10 +47,9 @@ let resetRequest = null,
   menuAnchor = null;
 let policyPurpose = 'policy',
   defaultChoice = null,
-  policyToRemove = null,
-  auditDay = null;
+  policyToRemove = null;
 let displayZone = storage.get('timezone') || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
-const pageDefaults = { subscribers: 25, endpoints: 25, policies: 6, audit: 10, admins: 10, history: 10 };
+const pageDefaults = { subscribers: 25, endpoints: 25, policies: 15, audit: 10, admins: 10, history: 10 };
 const pageSizes = Object.fromEntries(
   Object.entries(pageDefaults).map(([key, fallback]) => {
     const saved = Number(storage.get(`page-size.${key}`));
@@ -166,7 +165,9 @@ function applyAccess() {
     const context = node.dataset.pageAction;
     node.hidden = !can(node.dataset.permission) || Boolean(context && !context.split(' ').includes(activeTab));
   });
-  $$('[data-admin-only]').forEach((node) => (node.hidden = !isAdmin()));
+  $$('[data-admin-only]').forEach((node) => {
+    node.hidden = !isAdmin() || Boolean(node.dataset.pageAction && node.dataset.pageAction !== activeTab);
+  });
   for (const selector of ['#new-user', '#new-policy', '#preferences']) {
     $(selector).disabled = !snapshot;
   }
@@ -314,7 +315,6 @@ function patchList(parent, items, keyOf, html, signatureOf = (item) => JSON.stri
       next.dataset.signature = signature;
       if (node) {
         node.replaceWith(next);
-        next.classList.add('updated-row');
       }
       node = next;
       if (focusIndex >= 0) $$('button', node)[focusIndex]?.focus({ preventScroll: true });
@@ -340,6 +340,7 @@ function renderPager(key) {
     total = listTotals[key] || 0;
   const pages = Math.max(1, Math.ceil(total / size)),
     page = listPages[key];
+  parent.hidden = total === 0;
   if (!parent.children.length) {
     parent.setAttribute('role', 'navigation');
     parent.setAttribute('aria-label', `${label} pagination`);
@@ -350,6 +351,7 @@ function renderPager(key) {
     : `0 ${unit}`;
   if ($('.page-summary', parent).textContent !== summary) $('.page-summary', parent).textContent = summary;
   $('.page-total', parent).textContent = `of ${pages}`;
+  $('.page-navigation', parent).hidden = pages === 1;
   const sizeInput = $('[data-page-size]', parent),
     pageInput = $('[data-page-jump]', parent);
   if (document.activeElement !== sizeInput) {
@@ -469,6 +471,7 @@ function setTab(tab, push = true) {
   $('#admins-tab').hidden = !snapshot || tab !== 'admins';
   for (const id of ['overview-metrics', 'overview-charts', 'overview-operations'])
     $(`#${id}`).hidden = tab !== 'overview';
+  $('#subscribers-panel').hidden = tab !== 'subscribers';
   $$('[data-tab]').forEach((button) => {
     const isCurrent = button.dataset.tab === tab;
     button.classList.toggle('active', isCurrent);
@@ -476,22 +479,20 @@ function setTab(tab, push = true) {
     else button.removeAttribute('aria-current');
   });
   const labels = {
-    overview: ['Overview', 'Network overview', 'Track quota usage and enforcement across subscribers.'],
-    subscribers: ['Subscribers', 'Subscribers', 'Search subscribers, assign policies, and review usage.'],
-    endpoints: ['Endpoints', 'Connected endpoints', 'Recent device sessions reported by Cisco ISE.'],
+    overview: ['Network overview', 'Quota usage, enforcement, and accounting activity.'],
+    subscribers: ['Subscribers', 'Quota usage and enforcement by Wi-Fi account.'],
+    endpoints: ['Connected endpoints', 'Device sessions reported by Cisco ISE.'],
     policies: [
       'Policy library',
-      'Policy library',
       snapshot?.status.ise_live_adapter === 'cisco-ise-anc'
-        ? 'Link quota plans and reset schedules to policies configured in Cisco ISE.'
-        : 'Manage data allowances, speed profiles, and reset schedules.',
+        ? 'Quota allowances, reset schedules, and their Cisco ISE ANC policies.'
+        : 'Quota allowances, speed profiles, and reset schedules.',
     ],
-    audit: ['Change history', 'Change history', 'Review changes and see who made them.'],
-    admins: ['Accounts', 'Account access', 'Manage sign-in access, roles, and permissions.'],
+    audit: ['Change history', 'Configuration and administrative changes.'],
+    admins: ['Accounts', 'Sign-in access and permissions for this dashboard.'],
   };
-  setText('#breadcrumb', labels[tab][0]);
-  setText('#page-title', labels[tab][1]);
-  setText('#page-description', labels[tab][2]);
+  setText('#page-title', labels[tab][0]);
+  setText('#page-description', labels[tab][1]);
   applyAccess();
   if (push && location.hash !== `#${tab}`) history.pushState(null, '', `#${tab}`);
 }
@@ -512,17 +513,9 @@ function applySnapshot(data) {
   $('#main-content').removeAttribute('aria-busy');
   const mock = data.status.ise_mode === 'mock';
   const anc = data.status.enforcement_adapter === 'cisco-ise-anc';
-  setText('#integration-title', mock ? 'Mock ISE · local simulation' : anc ? 'Cisco ISE ANC' : 'Live ISE adapter selected');
-  setText(
-    '#integration-description',
-    mock
-      ? 'Mock confirmations are simulated. No live network enforcement.'
-      : anc
-        ? 'Policy assignments and clears are verified in the ISE ANC inventory.'
-        : 'Only verified active-session readback confirms enforcement.',
-  );
-  setText('#source-badge', `${data.status.accounting_source.toUpperCase()} ACCOUNTING`);
-  setText('#accounting-mode', data.status.accounting_source.toUpperCase());
+  $('#integration-title').dataset.mode = mock ? 'mock' : 'live';
+  setText('#integration-title', mock ? 'Mock enforcement' : anc ? 'Cisco ISE ANC' : 'Live ISE');
+  setText('#accounting-mode', data.status.accounting_source);
   $('#mock-usage').hidden = data.status.accounting_source !== 'mock';
   renderMetrics();
   renderEndpoints();
@@ -546,39 +539,29 @@ function applySnapshot(data) {
 }
 function renderMetrics() {
   const upload = users.reduce((n, u) => n + u.upload_bytes, 0),
-    download = users.reduce((n, u) => n + u.download_bytes, 0);
+    download = users.reduce((n, u) => n + u.download_bytes, 0),
+    attention = users.filter(hasAttention).length,
+    failed = users.filter((u) => u.ise?.status === 'failed').length;
   setText('#stat-users', users.length);
   setText('#nav-user-count', users.length);
-  setText('#subscriber-count', users.length);
   setText('#stat-assigned', `${users.filter((u) => u.policy).length} assigned`);
   setText('#stat-usage', bytes(upload + download));
-  setText('#stat-upload', `↑ ${bytes(upload)}`);
-  setText('#stat-download', `↓ ${bytes(download)}`);
+  setText('#stat-upload', `Up ${bytes(upload)}`);
+  setText('#stat-download', `Down ${bytes(download)}`);
   setText('#stat-limited', users.filter(isLimited).length);
-  setText('#stat-pending', users.filter(hasAttention).length);
-  setText('#stat-failed', `${users.filter((u) => u.ise?.status === 'failed').length} failed`);
+  setText('#stat-pending', attention);
+  setText('#stat-failed', `${attention - failed} pending · ${failed} failed`);
   const groups = [
-    ['Normal', users.filter((u) => isNormal(u) && !hasAttention(u)).length, 'var(--chart-download)', 'normal'],
-    ['Limited', users.filter((u) => isLimited(u) && !hasAttention(u)).length, 'var(--amber)', 'limited'],
-    ['Pending / failed', users.filter(hasAttention).length, 'var(--violet)', 'pending'],
-    ['Unassigned', users.filter((u) => !u.policy && !hasAttention(u)).length, 'var(--chart-unassigned)', 'unassigned'],
+    ['Normal', users.filter((u) => isNormal(u) && !hasAttention(u)).length, 'normal'],
+    ['Limited', users.filter((u) => isLimited(u) && !hasAttention(u)).length, 'limited'],
+    ['Pending or failed', attention, 'pending'],
+    ['Unassigned', users.filter((u) => !u.policy && !hasAttention(u)).length, 'unassigned'],
   ];
-  let cursor = 0;
-  const gradient = groups
-    .map(([, count, color]) => {
-      const start = cursor;
-      cursor += (count / Math.max(users.length, 1)) * 100;
-      return `${color} ${start}% ${cursor}%`;
-    })
-    .join(',');
-  $('#mode-donut').style.background = users.length ? `conic-gradient(${gradient})` : 'var(--line)';
-  setText('#donut-total', users.length);
   patchList(
     $('#mode-legend'),
     groups,
-    (row) => row[3],
-    ([label, count, , kind]) =>
-      `<div><i class="legend-${kind}"></i><span>${label}</span><b>${count}</b></div>`,
+    (row) => row[2],
+    ([label, count, kind]) => `<div class="status-row" data-status="${kind}"><dt>${label}</dt><dd>${num(count)}</dd></div>`,
   );
 }
 function renderEndpoints() {
@@ -597,16 +580,16 @@ function renderEndpoints() {
     $('#endpoint-rows'),
     pageItems('endpoints', devices),
     (device) => device.key,
-    (device) => `<tr>
-      <td>${esc(device.username)}</td>
-      <td>${esc(device.mac || '—')}</td>
-      <td>${esc(device.ipv4 || '—')}</td>
-      <td>${esc(device.ipv6 || '—')}</td>
-      <td>
+    (device) => `<tr role="row">
+      <th role="rowheader" scope="row">${esc(device.username)}</th>
+      <td role="cell" class="address"><span class="mobile-cell-label" aria-hidden="true">Client MAC</span>${esc(device.mac || '—')}</td>
+      <td role="cell" class="address"><span class="mobile-cell-label" aria-hidden="true">IPv4</span>${esc(device.ipv4 || '—')}</td>
+      <td role="cell" class="address"><span class="mobile-cell-label" aria-hidden="true">IPv6</span>${esc(device.ipv6 || '—')}</td>
+      <td role="cell"><span class="mobile-cell-label" aria-hidden="true">Session transfer</span>
         <strong>${bytes(device.upload_bytes + device.download_bytes)}</strong>
         <small>↑ ${bytes(device.upload_bytes)} · ↓ ${bytes(device.download_bytes)}</small>
       </td>
-      <td><time datetime="${esc(device.observed_at)}">${date(device.observed_at)}</time></td>
+      <td role="cell"><span class="mobile-cell-label" aria-hidden="true">Last reported</span><time datetime="${esc(device.observed_at)}">${date(device.observed_at)}</time></td>
     </tr>`,
     (device) => JSON.stringify([device, displayZone]),
   );
@@ -669,7 +652,6 @@ function renderUserRow(user) {
   return `<tr role="row">
     <td role="cell" class="subscriber-cell">
       <div class="subscriber-identity">
-        <span class="avatar" aria-hidden="true">${esc(initials(user.username))}</span>
         <div>
           <button class="subscriber-name" data-detail="${user.id}">${esc(user.username)}</button>
           <small>${esc(user.policy || 'No policy assigned')}${user.policy && !user.enabled ? ' · disabled' : ''}</small>
@@ -753,12 +735,21 @@ function renderTraffic() {
   const rows = snapshot.traffic,
     amount = (row) =>
       (chartMode !== 'download' ? row.upload_bytes : 0) + (chartMode !== 'upload' ? row.download_bytes : 0);
-  const max = Math.max(...rows.map(amount), 1),
+  const peak = Math.max(...rows.map(amount), 1),
+    step = 10 ** Math.floor(Math.log10(peak)),
+    max = Math.ceil(peak / step) * step,
     total = rows.reduce((n, row) => n + amount(row), 0);
   setText('#traffic-total', bytes(total));
   setText('#chart-zone', displayZone);
   $('#traffic-empty').hidden = total > 0;
-  $('#traffic-bars').hidden = total === 0;
+  $('.chart-plot').hidden = !total;
+  $('#chart-scale').hidden = !total;
+  const [upper, middle] = $$('#chart-scale span');
+  upper.textContent = bytes(max);
+  middle.textContent = bytes(max / 2);
+  $$('[data-series]').forEach((series) => {
+    series.hidden = !total || (chartMode !== 'both' && series.dataset.series !== chartMode);
+  });
   $$('[data-chart]').forEach((button) => {
     button.classList.toggle('active', button.dataset.chart === chartMode);
     button.setAttribute('aria-pressed', button.dataset.chart === chartMode);
@@ -774,7 +765,7 @@ function renderTraffic() {
           day: 'numeric',
           timeZone: 'UTC',
         }).format(day);
-      return `<button class="bar-column ${selectedDay === row.day ? 'selected' : ''}" data-day="${row.day}" title="${esc(label)} · ${bytes(amount(row))}" aria-label="${esc(label)}: ${bytes(amount(row))}"><span class="bar-space"><span class="bar-fill"><span class="bar-upload"></span><span class="bar-download"></span></span></span><small>${label}</small></button>`;
+      return `<button class="bar-column ${selectedDay === row.day ? 'selected' : ''}" data-day="${row.day}" title="${esc(label)} · ${bytes(amount(row))}" aria-label="${esc(label)}: ${bytes(amount(row))}" aria-pressed="${selectedDay === row.day}"><span class="bar-space"><span class="bar-fill"><span class="bar-upload"></span><span class="bar-download"></span></span></span><small>${label}</small></button>`;
     },
     (row) => JSON.stringify([row, chartMode, selectedDay]),
   );
@@ -796,64 +787,69 @@ function renderTraffic() {
     '#chart-selection',
     selected
       ? `${selected.day} · Upload ${bytes(selected.upload_bytes)} · Download ${bytes(selected.download_bytes)} · ${displayZone}`
-      : 'Recorded transfer includes earlier allowances. A quota reset preserves this history.',
+      : 'Includes traffic from previous quota periods.',
   );
+}
+function policyEnforcement(spec) {
+  if (usesANC(spec)) {
+    return `<strong>${esc(spec.anc_policy_name || 'Default ANC policy')}</strong><small>Cisco ISE ANC</small>`;
+  }
+  const rate = (mode) => `${num(spec[mode + '_download_kbps'] / 1000)} / ${num(spec[mode + '_upload_kbps'] / 1000)} Mbps`;
+  return `<span>Normal ${rate('normal')}</span><small>Limited ${rate('limited')}</small>`;
+}
+function policySchedule(spec) {
+  if (spec.period_type === 'custom')
+    return `${esc(date(spec.custom_start, spec.timezone))} → ${esc(date(spec.custom_end, spec.timezone))}`;
+  const day = {
+    monthly: `Day ${spec.monthly_day}`,
+    weekly: ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'][spec.weekly_day],
+    daily: 'Every day',
+  }[spec.period_type];
+  return `${day} at ${esc(spec.reset_time.slice(0, 5))}`;
 }
 function renderPolicies() {
   const query = $('#policy-search').value.trim().toLowerCase(),
     list = policies.filter(({ spec }) =>
       [spec.name, spec.timezone, spec.anc_policy_name].join(' ').toLowerCase().includes(query),
     );
-  setText('#policy-count', `${policies.length} ${policies.length === 1 ? 'policy' : 'policies'}`);
+  const count = list.length === policies.length ? num(list.length) : `${num(list.length)} of ${num(policies.length)}`;
+  setText('#policy-count', `${count} ${policies.length === 1 ? 'plan' : 'plans'}`);
+  const defaultPlan = snapshot.default_plan;
   patchList(
     $('#policy-grid'),
     pageItems('policies', list),
-    (p) => p.id,
-    (policy) => {
-      const spec = policy.spec,
-        schedule =
-          spec.period_type === 'monthly'
-            ? `Day ${spec.monthly_day} · clamps to month end`
-            : spec.period_type === 'weekly'
-              ? ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'][
-                  spec.weekly_day
-                ]
-              : spec.period_type === 'custom'
-                ? `${date(spec.custom_start, spec.timezone)} → ${date(spec.custom_end, spec.timezone)}`
-                : 'Every day';
-      const isDefault = snapshot.default_plan?.policy_id === policy.id;
-      const profiles = usesANC(spec)
-        ? `<div class="profile-row"><span>ANC policy</span><strong>${esc(spec.anc_policy_name || 'Default ANC policy')}</strong></div>`
-        : `<div class="profile-row"><span>Normal ↓ / ↑</span><strong>${num(spec.normal_download_kbps / 1000)} / ${num(spec.normal_upload_kbps / 1000)} Mbps</strong></div>
-           <div class="profile-row limited"><span>Limited ↓ / ↑</span><strong>${num(spec.limited_download_kbps / 1000)} / ${num(spec.limited_upload_kbps / 1000)} Mbps</strong></div>`;
-      const subscribers = policy.assigned_subscribers;
-      return `<article class="policy-card" aria-labelledby="policy-name-${policy.id}">
-        <div class="card-top"><span class="policy-symbol">${icon('layers')}</span>
-          <div class="policy-status">
-            ${isDefault ? badge('Default', 'neutral') : ''}
-            ${badge(spec.enabled ? 'Enabled' : 'Disabled', spec.enabled ? '' : 'neutral')}
+    (policy) => policy.id,
+    ({ id, spec, assigned_subscribers }) => {
+      const isDefault = defaultPlan?.policy_id === id;
+      const status = [isDefault ? 'Default' : '', spec.enabled ? '' : 'Disabled'].filter(Boolean).join(' · ');
+      return `<tr role="row">
+        <th role="rowheader" scope="row"><strong>${esc(spec.name)}</strong>${status ? `<small>${status}</small>` : ''}</th>
+        <td role="cell"><span class="mobile-cell-label" aria-hidden="true">Allowance</span><strong>${bytes(spec.quota_bytes)}</strong><small class="period-label">${esc(spec.period_type)}</small></td>
+        <td role="cell"><span class="mobile-cell-label" aria-hidden="true">Enforcement</span>${policyEnforcement(spec)}</td>
+        <td role="cell"><span class="mobile-cell-label" aria-hidden="true">Reset schedule</span>${policySchedule(spec)}<small>${esc(spec.timezone)}</small></td>
+        <td role="cell" class="numeric"><span class="mobile-cell-label" aria-hidden="true">Subscribers</span>${num(assigned_subscribers)}</td>
+        <td role="cell">
+          <div class="row-actions">
+            <button class="text-button" data-edit="${id}" data-permission="policies.update" aria-label="Edit ${esc(spec.name)}">Edit</button>
+            ${isDefault ? '' : `<button class="text-button" data-use-default="${id}" data-permission="${defaultPlan?.configured ? 'default_plan.update' : 'default_plan.create'}">Use as default</button>`}
+            <button class="icon-button policy-remove" data-remove-policy="${id}" data-permission="policies.delete"
+              title="Remove policy" aria-label="Remove ${esc(spec.name)}">${icon('trash')}</button>
           </div>
-        </div>
-        <h3 id="policy-name-${policy.id}">${esc(spec.name)}</h3>
-        <div class="quota">${gb(spec.quota_bytes)} <small>/ ${esc(spec.period_type)}</small></div>
-        <div class="policy-details">${profiles}
-          <div class="profile-row"><span>Assignments</span><strong>${num(subscribers)} ${subscribers === 1 ? 'subscriber' : 'subscribers'}</strong></div>
-        </div>
-        <p class="schedule">${icon('globe')}<span>${esc(schedule)} · ${esc(spec.reset_time.slice(0, 5))}<br>${esc(spec.timezone)}</span></p>
-        <div class="policy-card-actions">
-          <button class="secondary" data-edit="${policy.id}" data-permission="policies.update">Edit policy</button>
-          ${isDefault ? '' : `<button class="text-button" data-use-default="${policy.id}" data-permission="${snapshot.default_plan?.configured ? 'default_plan.update' : 'default_plan.create'}">Use as default</button>`}
-          <button class="icon-button policy-remove" data-remove-policy="${policy.id}" data-permission="policies.delete"
-            title="Remove policy" aria-label="Remove ${esc(spec.name)}">${icon('trash')}</button>
-        </div>
-      </article>`;
+        </td>
+      </tr>`;
     },
-    (policy) => JSON.stringify([policy, snapshot.default_plan?.policy_id, usesANC(policy.spec)]),
+    (policy) => JSON.stringify([policy, defaultPlan?.policy_id, usesANC(policy.spec)]),
   );
+  $('#policy-table').hidden = !list.length;
+  const empty = $('#policy-empty');
+  empty.hidden = Boolean(list.length);
+  if (!list.length) {
+    const html = policies.length
+      ? '<h3>No matching plans</h3><p>Search by plan name, timezone, or ANC policy.</p>'
+      : '<h3>No quota plans</h3><p>Add a plan to set a quota and reset schedule for subscribers.</p>';
+    if (empty.innerHTML !== html) empty.innerHTML = html;
+  }
   renderPager('policies');
-  if (!list.length)
-    $('#policy-grid').innerHTML =
-      `<div class="empty-state"><span class="empty-icon">${icon('layers')}</span><h3>${policies.length ? 'No matching quota plans' : can('policies.create') ? 'Create your first quota plan' : 'No quota plans yet'}</h3><p>${policies.length ? 'Try a different plan name, timezone, or ANC policy.' : usesANC() ? 'Choose an existing ISE ANC policy and set its allowance and reset schedule.' : 'Define a quota, speed profiles, and a reset schedule.'}</p>${policies.length ? '' : '<button class="secondary" data-new-policy data-permission="policies.create">New quota plan</button>'}</div>`;
   applyAccess();
 }
 const actionNames = {
@@ -895,14 +891,6 @@ const categoryNames = {
   usage: 'Usage & resets',
   enforcement: 'Enforcement',
   security: 'Account access',
-};
-const categoryIcons = {
-  plans: 'layers',
-  subscribers: 'users',
-  assignments: 'user-plus',
-  usage: 'reset',
-  enforcement: 'sync',
-  security: 'shield',
 };
 const fieldNames = {
   name: 'Plan name',
@@ -1038,30 +1026,8 @@ function renderAudit() {
     actorSelect.value = actors.includes(actor) ? actor : 'all';
     actorSelect.dataset.values = JSON.stringify(actors);
   }
-  setText('#audit-total', all.length);
-  setText('#audit-actors', actors.length);
-  setText('#audit-chart-note', `Latest 100 events · ${displayZone}`);
-  const today = localDay(new Date()),
-    days = Array.from({ length: 7 }, (_, i) =>
-      new Date(new Date(`${today}T12:00:00Z`).getTime() - (6 - i) * 86400000).toISOString().slice(0, 10),
-    );
-  const counts = days.map((day) => ({
-      day,
-      count: all.filter((a) => localDay(a.created_at) === day).length,
-    })),
-    max = Math.max(...counts.map((d) => d.count), 1);
-  patchList(
-    $('#audit-chart'),
-    counts,
-    (d) => d.day,
-    (d) =>
-      `<button class="audit-day ${auditDay === d.day ? 'selected' : ''}" data-audit-day="${d.day}" aria-label="${d.day}: ${d.count} changes" aria-pressed="${auditDay === d.day}" title="${d.day}: ${d.count} changes"><strong>${d.count}</strong><span><i></i></span><small>${d.day.slice(5)}</small></button>`,
-    (d) => JSON.stringify([d, auditDay]),
-  );
-  counts.forEach((d) => {
-    $(`#audit-chart [data-key="${d.day}"] i`).style.height =
-      `${Math.max((d.count / max) * 100, d.count ? 8 : 2)}%`;
-  });
+  const auditDay = $('#audit-date').value;
+  setText('#audit-range', `Latest 100 events · ${displayZone}`);
   const rows = all.filter(
     (a) =>
       (category === 'all' || auditCategory(a.action) === category) &&
@@ -1075,15 +1041,13 @@ function renderAudit() {
         .toLowerCase()
         .includes(query),
   );
-  setText('#audit-results', `${rows.length} ${rows.length === 1 ? 'CHANGE' : 'CHANGES'}`);
+  setText('#audit-results', `${num(rows.length)} ${rows.length === 1 ? 'change' : 'changes'}`);
   patchList(
     $('#audit-list'),
     pageItems('audit', rows),
     (a) => a.id,
     (a) => {
-      const changes = auditChanges(a),
-        category = auditCategory(a.action),
-        day = localDay(a.created_at);
+      const changes = auditChanges(a), category = auditCategory(a.action);
       const affected = a.after?.affected_users;
       const context = affected?.length
         ? `${affected.length} subscriber${affected.length === 1 ? '' : 's'} affected${a.after.application ? ` · ${auditValue('application', a.after.application)}` : ''}`
@@ -1097,21 +1061,46 @@ function renderAudit() {
         a.before?.spec?.name ||
         a.entity_label ||
         a.entity;
-      return `<article class="audit-item"><span class="audit-icon ${category}">${icon(categoryIcons[category])}</span><div class="audit-content"><div class="audit-card-heading"><div><strong>${esc(actionNames[a.action] || a.action.replaceAll('.', ' '))}</strong><p class="audit-subject">${esc(subject)}</p></div>${badge(categoryNames[category], 'neutral')}</div><div class="audit-meta"><span class="audit-actor-avatar">${esc(initials(a.actor))}</span><span>${esc(a.actor)}</span><i></i><time datetime="${esc(a.created_at)}">${date(a.created_at, displayZone, true)}</time></div>${context ? `<p class="audit-context">${esc(context)}</p>` : ''}${changes.length ? `<details class="change-details"><summary>${icon('chevron-down')}View ${changes.length} ${changes.length === 1 ? 'change' : 'changes'}</summary><div class="change-grid"><div class="change-grid-heading"><span>Parameter</span><span>Before</span><span>After</span></div>${changes.map((c) => `<div class="change-row"><strong>${esc(c.label)}</strong><span class="old-value">${esc(c.before)}</span><span class="new-value">${esc(c.after)}</span></div>`).join('')}</div></details>` : '<p class="audit-context">Action recorded successfully.</p>'}<span class="audit-day-marker">${day}</span></div></article>`;
+      return `<article class="audit-item">
+        <time datetime="${esc(a.created_at)}">${date(a.created_at, displayZone, true)}</time>
+        <div class="audit-content">
+          <strong>${esc(actionNames[a.action] || a.action.replaceAll('.', ' '))}</strong>
+          <span class="audit-subject">${esc(subject)}</span>
+          ${context ? `<p class="audit-context">${esc(context)}</p>` : ''}
+          ${changes.length ? `<details class="change-details">
+            <summary>View ${changes.length} ${changes.length === 1 ? 'change' : 'changes'}</summary>
+            <div class="change-grid">
+              <div class="change-grid-heading"><span>Parameter</span><span>Before</span><span>After</span></div>
+              ${changes.map((c) => `<div class="change-row"><strong>${esc(c.label)}</strong><span class="old-value">${esc(c.before)}</span><span>${esc(c.after)}</span></div>`).join('')}
+            </div>
+          </details>` : ''}
+        </div>
+        <div class="audit-actor"><strong>${esc(a.actor)}</strong><small>${esc(categoryNames[category])}</small></div>
+      </article>`;
     },
     (a) => JSON.stringify([a, displayZone, policies.map((p) => [p.id, p.spec.name])]),
   );
   renderPager('audit');
   if (!rows.length)
-    $('#audit-list').innerHTML =
-      '<div class="empty-state"><span class="empty-icon">' +
-      icon('history') +
-      '</span><h3>No matching changes</h3><p>Try another category, person, day, or search term.</p></div>';
+    $('#audit-list').innerHTML = '<div class="empty-state"><h3>No matching changes</h3><p>Try another category, actor, date, or search term.</p></div>';
 }
 function renderDefaultPlan() {
-  const plan = snapshot.default_plan,
-    spec = plan?.spec;
-  const html = `<div class="default-plan-heading"><span class="default-plan-symbol">${icon('layers')}</span><div><h2>Default quota plan</h2><p>Assign quota plans automatically.</p></div>${badge(spec ? (spec.enabled ? 'AUTOMATIC ASSIGNMENT ON' : 'AUTOMATIC ASSIGNMENT PAUSED') : 'NOT CONFIGURED', spec?.enabled ? '' : 'neutral')}</div>${spec ? `<div class="default-plan-values"><div><small>Plan</small><strong>${esc(spec.name)}</strong></div><div><small>Allowance</small><strong>${bytes(spec.quota_bytes)} <span>/ ${esc(spec.period_type)}</span></strong></div>${usesANC(spec) ? `<div><small>ANC policy</small><strong>${esc(spec.anc_policy_name || "Default ANC policy")}</strong></div>` : `<div><small>Normal ↓ / ↑</small><strong>${num(spec.normal_download_kbps / 1000)} / ${num(spec.normal_upload_kbps / 1000)} Mbps</strong></div><div><small>Limited ↓ / ↑</small><strong>${num(spec.limited_download_kbps / 1000)} / ${num(spec.limited_upload_kbps / 1000)} Mbps</strong></div>`}</div><p class="default-plan-schedule">${icon('globe')} ${esc(spec.timezone)} · ${esc(spec.reset_time.slice(0, 5))} · policy version ${plan.policy_revision}</p>` : '<p class="default-empty">Create a default plan, or choose “Use as default” on a policy below. New accounting identities can then be registered automatically.</p>'}<div class="default-plan-footer"><p>Applied at registration. Unassigned Cisco ISE subscribers enroll on their next accounting import.</p><div>${spec ? '<button class="secondary" data-edit-default data-permission="default_plan.update">Edit default plan</button><button class="text-button danger-text" data-remove-default data-permission="default_plan.delete">Remove default</button>' : '<button class="primary" data-create-default data-permission="default_plan.create">' + icon('plus') + 'Create default plan</button>'}</div></div>`;
+  const spec = snapshot.default_plan?.spec;
+  const status = spec ? (spec.enabled ? 'Automatic assignment on' : 'Automatic assignment paused') : 'Not configured';
+  const actions = spec
+    ? `<button class="secondary" data-edit-default data-permission="default_plan.update">Edit default plan</button>
+       <button class="text-button danger-text" data-remove-default data-permission="default_plan.delete">Remove default</button>`
+    : `<button class="secondary" data-create-default data-permission="default_plan.create">Create default plan</button>`;
+  const html = `<header class="default-plan-heading">
+    <div><h2>Default quota plan</h2><p>${status}</p></div>
+    <div class="row-actions">${actions}</div>
+  </header>
+  ${spec ? `<dl class="default-plan-values">
+    <div><dt>Plan</dt><dd>${esc(spec.name)}</dd></div>
+    <div><dt>Allowance</dt><dd>${bytes(spec.quota_bytes)} <small class="period-label inline">· ${esc(spec.period_type)}</small></dd></div>
+    <div><dt>Enforcement</dt><dd>${policyEnforcement(spec)}</dd></div>
+    <div><dt>Reset schedule</dt><dd>${policySchedule(spec)}<small>${esc(spec.timezone)}</small></dd></div>
+  </dl>` : '<p class="default-empty">Choose a plan below to enroll new subscribers automatically.</p>'}`;
   const card = $('#default-plan-card');
   if (card.dataset.signature !== html) {
     card.innerHTML = html;
@@ -1130,6 +1119,7 @@ function chooseDefault(policyId = null) {
       : 'Removing the default stops automatic assignment. The policy and existing allowances stay available.',
   );
   setText('#default-choice-confirm', policyId ? 'Set default plan' : 'Remove default');
+  $('#default-choice-confirm').classList.toggle('danger-button', !policyId);
   openDialog('#default-choice-dialog');
 }
 function confirmPolicyRemoval(policyId) {
@@ -1159,8 +1149,17 @@ function renderAdmins() {
     $('#admin-list'),
     pageItems('admins', accounts),
     (a) => a.id,
-    (a) =>
-      `<article class="admin-account"><span class="avatar">${esc(initials(a.username))}</span><div><strong>${esc(a.username)} ${a.id === accountAccess.id ? badge('YOU', 'neutral') : ''}</strong><small>${a.role === 'admin' ? 'Full CRUD and account management' : a.permissions.length === 1 ? 'Read only' : `Read + ${a.permissions.length - 1} assigned actions`}</small></div><div class="account-badges">${badge(a.role === 'admin' ? 'ADMIN' : 'USER', a.role === 'admin' ? '' : 'neutral')}${!a.enabled ? badge('DISABLED', 'warning') : ''}</div><div class="account-actions"><button class="text-button" data-edit-account="${a.id}">Edit account</button><button class="text-button danger-text" data-delete-account="${a.id}" ${a.role === 'admin' && a.enabled && enabledAdmins <= 1 ? 'disabled title="Keep at least one enabled Admin"' : ''}>Delete account</button></div></article>`,
+    (a) => `<tr role="row">
+      <th role="rowheader" scope="row"><strong>${esc(a.username)}</strong>${a.id === accountAccess.id ? '<small>Your account</small>' : ''}</th>
+      <td role="cell"><span class="mobile-cell-label" aria-hidden="true">Role</span>${a.role === 'admin' ? 'Admin' : 'User'}</td>
+      <td role="cell"><span class="mobile-cell-label" aria-hidden="true">Permissions</span>${a.role === 'admin' ? 'Full access' : a.permissions.length === 1 ? 'Read only' : `Read + ${a.permissions.length - 1} additional ${a.permissions.length === 2 ? 'permission' : 'permissions'}`}</td>
+      <td role="cell"><span class="mobile-cell-label" aria-hidden="true">Sign-in</span>${badge(a.enabled ? 'Enabled' : 'Disabled', a.enabled ? 'neutral' : 'warning')}</td>
+      <td role="cell"><div class="row-actions">
+        <button class="text-button" data-edit-account="${a.id}" aria-label="Edit account ${esc(a.username)}">Edit</button>
+        <button class="text-button danger-text" data-delete-account="${a.id}" aria-label="Delete account ${esc(a.username)}"
+          ${a.role === 'admin' && a.enabled && enabledAdmins <= 1 ? 'disabled title="Keep at least one enabled Admin"' : ''}>Delete</button>
+      </div></td>
+    </tr>`,
     (a) => JSON.stringify([a, accountAccess.id, enabledAdmins]),
   );
   renderPager('admins');
@@ -1212,19 +1211,18 @@ function deleteAccount(id) {
 }
 function renderWorkers() {
   const labels = {
-    ...(snapshot.connected_endpoints.enabled ? { ise_endpoints: ['Endpoint sync', 'activity'] } : {}),
-    ingest: ['Accounting ingestion', 'database'],
-    evaluate: ['Quota decisions', 'gauge'],
-    rollover: ['Period rollover', 'reset'],
-    reconcile: ['Enforcement checks', 'shield'],
+    ...(snapshot.connected_endpoints.enabled ? { ise_endpoints: 'Endpoint sync' } : {}),
+    ingest: 'Accounting ingestion',
+    evaluate: 'Quota decisions',
+    rollover: 'Period rollover',
+    reconcile: 'Enforcement checks',
   };
-  const rows = Object.entries(labels).map(([kind, [label, symbol]]) => {
+  const rows = Object.entries(labels).map(([kind, label]) => {
     const jobs = snapshot.status.jobs.filter((j) => j.kind === kind),
       error = snapshot.status.worker_errors.some((e) => e.kind === kind);
     return {
       kind,
       label,
-      symbol,
       state: error
         ? 'Needs attention'
         : jobs.some((j) => j.status === 'running')
@@ -1240,9 +1238,9 @@ function renderWorkers() {
     rows,
     (row) => row.kind,
     (row) =>
-      `<div class="job-row"><span class="job-icon">${icon(row.symbol)}</span><span>${row.label}</span>${badge(row.state, row.error ? 'danger' : 'neutral')}</div>`,
+      `<div class="job-row"><span>${row.label}</span>${badge(row.state, row.error ? 'danger' : 'neutral')}</div>`,
   );
-  setText('#worker-errors', snapshot.status.worker_errors.map((j) => `${labels[j.kind]?.[0] || j.kind}: ${j.error}`).join('\n'));
+  setText('#worker-errors', snapshot.status.worker_errors.map((j) => `${labels[j.kind] || j.kind}: ${j.error}`).join('\n'));
 }
 function updateCountdowns() {
   $$('[data-countdown]').forEach((node) => {
@@ -1636,6 +1634,7 @@ function renderHistory() {
 }
 function setTheme(theme) {
   document.documentElement.dataset.theme = theme;
+  $('meta[name="theme-color"]').content = getComputedStyle(document.documentElement).backgroundColor;
   storage.set('theme', theme);
   $$('[data-theme-toggle]').forEach((button) => {
     button.innerHTML = icon(theme === 'dark' ? 'sun' : 'moon');
@@ -1904,11 +1903,15 @@ $('#audit-actor').addEventListener('change', () => {
   listPages.audit = 1;
   renderAudit();
 });
+$('#audit-date').addEventListener('change', () => {
+  listPages.audit = 1;
+  renderAudit();
+});
 $('#clear-audit-filters').addEventListener('click', () => {
   $('#audit-search').value = '';
   $('#audit-category').value = 'all';
   $('#audit-actor').value = 'all';
-  auditDay = null;
+  $('#audit-date').value = '';
   listPages.audit = 1;
   renderAudit();
 });
@@ -2002,11 +2005,6 @@ document.addEventListener('click', (event) => {
   if (button.hasAttribute('data-remove-default')) chooseDefault();
   if (button.dataset.useDefault) chooseDefault(Number(button.dataset.useDefault));
   if (button.dataset.removePolicy) confirmPolicyRemoval(Number(button.dataset.removePolicy));
-  if (button.dataset.auditDay) {
-    auditDay = auditDay === button.dataset.auditDay ? null : button.dataset.auditDay;
-    listPages.audit = 1;
-    renderAudit();
-  }
   if (button.dataset.detail) showHistory(Number(button.dataset.detail));
   if (button.dataset.menu) showMenu(Number(button.dataset.menu), button);
   if (button.dataset.detailTab) {
