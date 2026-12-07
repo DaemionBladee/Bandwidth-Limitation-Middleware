@@ -11,9 +11,9 @@ from bandwidth.config import CISCO_ISE_ACCOUNTING, settings
 from bandwidth.db import transaction, utcnow
 from bandwidth.endpoints import sync_endpoints
 from bandwidth.engine import evaluate, lock_user
-from bandwidth.ise import ise_adapter
+from bandwidth.ise import ISEError, ise_adapter
 from bandwidth.models import EnforcementAttempt, EnforcementState, Job, User
-from bandwidth.queue import claim, enqueue
+from bandwidth.queue import claim, enqueue, enqueue_enforcement
 
 log = logging.getLogger(__name__)
 PERIODIC = ("ise_endpoints", "ingest", "evaluate", "rollover", "reconcile")
@@ -81,8 +81,6 @@ def enforce(db, job, adapter=None):
         job.status, job.last_error = "done", None
     except Exception as exc:
         # Adapter exceptions are deliberately sanitized: no upstream bodies/secrets.
-        from bandwidth.ise import ISEError
-
         error = (
             str(exc) if isinstance(exc, (ISEError, ValueError)) else f"Adapter error ({type(exc).__name__})"
         )
@@ -101,15 +99,14 @@ def reconcile_jobs(db, now):
     # A new bounded burst every five minutes also probes confirmed states for drift.
     # Failed attempts remain immutable; the next burst has a distinct durable key.
     for user_id in db.scalars(select(User.id).order_by(User.id)):
-        lock_user(db, user_id)
         evaluate(db, user_id, now)
         state = db.get(EnforcementState, user_id)
         if state and state.updated_at <= now - timedelta(minutes=5):
-            enqueue(
+            enqueue_enforcement(
                 db,
-                "enforce",
-                f"reconcile:{user_id}:{state.generation}:{int(now.timestamp()) // 300}",
-                {"user_id": user_id, "generation": state.generation},
+                user_id,
+                state.generation,
+                key=f"reconcile:{user_id}:{state.generation}:{int(now.timestamp()) // 300}",
             )
 
 

@@ -54,7 +54,10 @@ Press Ctrl+C in the development terminal to stop the API and worker. To use a di
 
 | Path | Contents |
 | --- | --- |
-| `bandwidth/` | FastAPI routes, quota and accounting logic, adapters, and the worker |
-| `bandwidth/static/` | Dashboard markup, styles, and browser logic |
+| `bandwidth/api.py`, `bandwidth/policy_routes.py` | FastAPI entry point, subscriber operations, and quota plan routes |
+| `bandwidth/dashboard.py`, `bandwidth/dashboard_views.py`, `bandwidth/audit.py` | Dashboard snapshots, live updates, and audit history |
+| `bandwidth/engine.py`, `bandwidth/accounting.py`, `bandwidth/worker.py` | Quota decisions, accounting, and background jobs |
+| `bandwidth/ise*.py` | Cisco ISE integration and accounting formats |
+| `bandwidth/static/` | Dashboard markup, styles, and browser modules |
 | `migrations/` | Alembic schema history |
 | `scripts/dev.sh` | Local service startup and shutdown |

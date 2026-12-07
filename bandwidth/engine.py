@@ -1,10 +1,10 @@
 from sqlalchemy import select
 
+from bandwidth.audit import record_audit
 from bandwidth.config import settings
 from bandwidth.db import utcnow
 from bandwidth.models import (
     Assignment,
-    Audit,
     EnforcementState,
     Period,
     Policy,
@@ -12,7 +12,7 @@ from bandwidth.models import (
     UsageReset,
     User,
 )
-from bandwidth.queue import enqueue
+from bandwidth.queue import enqueue_enforcement
 from bandwidth.schedule import Window, window
 from bandwidth.schemas import PolicySpec
 from bandwidth.usage import window_usage
@@ -23,6 +23,25 @@ def lock_user(db, user_id):
     if not user:
         raise ValueError("Unknown user")
     return user
+
+
+def policy_versions(policy_id):
+    return (
+        select(PolicyVersion)
+        .where(PolicyVersion.policy_id == policy_id)
+        .order_by(PolicyVersion.revision.desc())
+    )
+
+
+def current_or_scheduled_assignments(now):
+    return (
+        select(Assignment)
+        .join(PolicyVersion, Assignment.version_id == PolicyVersion.id)
+        .where(
+            Assignment.cancelled.is_(False),
+            (Assignment.effective_until.is_(None)) | (Assignment.effective_until > now),
+        )
+    )
 
 
 def effective_assignment(db, user_id, at, *, include_archived=True):
@@ -52,18 +71,22 @@ def assignment_window(spec, assignment, at):
     return bounds
 
 
-def ensure_period(db, user_id, version, bounds):
+def period_for_window(db, user_id, version_id, bounds):
     if bounds.start is None:
         return None
-    period = db.scalar(
+    return db.scalar(
         select(Period).where(
             Period.user_id == user_id,
-            Period.version_id == version.id,
+            Period.version_id == version_id,
             Period.starts_at == bounds.start,
             Period.ends_at == bounds.end,
         )
     )
-    if not period:
+
+
+def ensure_period(db, user_id, version, bounds):
+    period = period_for_window(db, user_id, version.id, bounds)
+    if period is None and bounds.start is not None:
         upload, download = window_usage(db, user_id, bounds.start, bounds.end)
         period = Period(
             user_id=user_id,
@@ -143,12 +166,7 @@ def evaluate(db, user_id, at=None):
         state.updated_at = now
     db.flush()
     if state.confirmed_generation != state.generation or state.status != "confirmed":
-        enqueue(
-            db,
-            "enforce",
-            f"enforce:{user_id}:{state.generation}",
-            {"user_id": user_id, "generation": state.generation},
-        )
+        enqueue_enforcement(db, user_id, state.generation)
     return assignment, period, bounds
 
 
@@ -245,21 +263,17 @@ def reset_usage(db, user_id, body, actor, at=None):
     db.flush()
     _, fresh, _ = evaluate(db, user_id, now)
     reset.new_period_id = fresh.id
-    db.add(
-        Audit(
-            actor=actor,
-            action="usage.reset",
-            entity=f"user:{user_id}",
-            before=before,
-            after={
-                "reset_id": reset.id,
-                "period_id": fresh.id,
-                "reason": body.reason,
-                "effective_at": now.isoformat(),
-                "used_bytes": fresh.used_bytes,
-                "next_reset": bounds.next_boundary.isoformat(),
-            },
-        )
+    record_audit(
+        db, actor, "usage.reset", f"user:{user_id}",
+        before=before,
+        after={
+            "reset_id": reset.id,
+            "period_id": fresh.id,
+            "reason": body.reason,
+            "effective_at": now.isoformat(),
+            "used_bytes": fresh.used_bytes,
+            "next_reset": bounds.next_boundary.isoformat(),
+        },
     )
     db.flush()
     return reset

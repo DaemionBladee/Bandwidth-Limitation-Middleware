@@ -27,6 +27,13 @@ def enqueue(db, kind, key, payload=None, at=None):
     )
 
 
+def enqueue_enforcement(db, user_id, generation, *, key=None, reported_sessions=None):
+    payload = {"user_id": user_id, "generation": generation}
+    if reported_sessions is not None:
+        payload["reported_sessions"] = reported_sessions
+    enqueue(db, "enforce", key if key is not None else f"enforce:{user_id}:{generation}", payload)
+
+
 def claim(now=None):
     now = now or utcnow()
     with transaction() as db:

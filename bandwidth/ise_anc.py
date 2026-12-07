@@ -16,8 +16,13 @@ from bandwidth.db import transaction, utcnow
 from bandwidth.ise import ERS_JSON_HEADERS, ISEConnection, ISEError
 from bandwidth.ise_accounting import station_mac
 from bandwidth.ise_mnt import active_rows, nas_addresses
-from bandwidth.models import ANCManagedEndpoint, EnforcementState, ISEEndpointSession, User
-from bandwidth.queue import enqueue
+from bandwidth.models import (
+    ANCManagedEndpoint,
+    EnforcementState,
+    ISEEndpointSession,
+    User,
+)
+from bandwidth.queue import enqueue_enforcement
 from bandwidth.schemas import ANCPolicyName
 
 ENDPOINTS = "/ers/config/ancendpoint"
@@ -140,13 +145,12 @@ def queue_anc_reports(db, now, records):
         if not event_id and pending_reports:
             event_id = pending_reports[-1].record_id
         if event_id:
-            enqueue(
-                db, "enforce", f"anc-session:{user.id}:{state.generation}:{event_id}",
-                {
-                    "user_id": user.id,
-                    "generation": state.generation,
-                    "reported_sessions": sorted({record.session_id for record in pending_reports}),
-                },
+            enqueue_enforcement(
+                db,
+                user.id,
+                state.generation,
+                key=f"anc-session:{user.id}:{state.generation}:{event_id}",
+                reported_sessions=sorted({record.session_id for record in pending_reports}),
             )
 
 

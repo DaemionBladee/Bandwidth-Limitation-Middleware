@@ -1,5 +1,5 @@
 /* Bandwidth Engine. Native event streaming; no periodic page or table reloads. */
-'use strict';
+import { formatDate, localDateTime, localDay, supportedZone, zoneLabel, zoneOffset } from './time.js';
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 const icon = (name) => `<svg aria-hidden="true"><use href="#i-${name}"/></svg>`;
@@ -68,25 +68,6 @@ const pageLists = {
 };
 const listPages = Object.fromEntries(Object.keys(pageLists).map((key) => [key, 1]));
 const listTotals = {};
-const zoneSupport = new Map(),
-  formatters = new Map(),
-  offsets = new Map();
-let offsetMinute = 0;
-const formatter = (key, options) => {
-  if (!formatters.has(key)) formatters.set(key, new Intl.DateTimeFormat(undefined, options));
-  return formatters.get(key);
-};
-const supportedZone = (zone) => {
-  if (!zoneSupport.has(zone)) {
-    try {
-      new Intl.DateTimeFormat('en', { timeZone: zone });
-      zoneSupport.set(zone, true);
-    } catch {
-      zoneSupport.set(zone, false);
-    }
-  }
-  return zoneSupport.get(zone);
-};
 if (!supportedZone(displayZone)) displayZone = 'UTC';
 const bytes = (n) => {
   const value = Number(n || 0);
@@ -104,58 +85,7 @@ const bytes = (n) => {
 };
 const gb = (n) => `${Number((n || 0) / 1e9).toLocaleString(undefined, { maximumFractionDigits: 2 })} GB`;
 const num = (n) => Number(n || 0).toLocaleString(undefined, { maximumFractionDigits: 2 });
-const date = (value, zone = displayZone, full = false) =>
-  value
-    ? formatter(`date:${zone}:${full}`, {
-        month: 'short',
-        day: 'numeric',
-        ...(full ? { year: 'numeric' } : {}),
-        hour: '2-digit',
-        minute: '2-digit',
-        timeZone: supportedZone(zone) ? zone : 'UTC',
-        hourCycle: 'h23',
-      }).format(new Date(value))
-    : '—';
-function localDateTime(value, zone) {
-  if (!value) return '';
-  const parts = formatter(`local-date-time:${zone}`, {
-    timeZone: supportedZone(zone) ? zone : 'UTC',
-    calendar: 'iso8601',
-    numberingSystem: 'latn',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hourCycle: 'h23',
-  }).formatToParts(new Date(value));
-  const { year, month, day, hour, minute, second } = Object.fromEntries(parts.map(({ type, value }) => [type, value]));
-  return `${year.padStart(4, '0')}-${month}-${day}T${hour}:${minute}:${second}`;
-}
-const zoneOffset = (zone) => {
-  const minute = Math.floor(Date.now() / 60000);
-  if (minute !== offsetMinute) {
-    offsets.clear();
-    offsetMinute = minute;
-  }
-  if (!offsets.has(zone)) {
-    try {
-      offsets.set(
-        zone,
-        new Intl.DateTimeFormat('en', { timeZone: zone, timeZoneName: 'longOffset' })
-          .formatToParts(new Date())
-          .find((p) => p.type === 'timeZoneName')
-          .value.replace('GMT', 'UTC')
-          .replace(/^UTC$/, 'UTC+00:00'),
-      );
-    } catch {
-      offsets.set(zone, '');
-    }
-  }
-  return offsets.get(zone);
-};
-const zoneLabel = (zone) => `${zone.replaceAll('_', ' ')} · ${zoneOffset(zone)}`;
+const date = (value, zone = displayZone, full = false) => formatDate(value, zone, full);
 const badge = (text, kind = '') => `<span class="badge ${kind}">${esc(text)}</span>`;
 const percent = (user) =>
   user.quota_bytes ? Math.min(100, Math.max(0, (user.used_bytes * 100) / user.quota_bytes)) : 0;
@@ -950,16 +880,6 @@ const fieldNames = {
   permissions: 'Assigned permissions',
   credentials_updated: 'Credentials updated',
 };
-function localDay(value) {
-  const parts = formatter(`day:${displayZone}`, {
-    timeZone: displayZone,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).formatToParts(new Date(value));
-  const part = (key) => parts.find((p) => p.type === key).value;
-  return `${part('year')}-${part('month')}-${part('day')}`;
-}
 function auditObject(a, value, before) {
   if (!value) return {};
   if (a.action === 'usage.reset')
@@ -1056,7 +976,7 @@ function renderAudit() {
     (a) =>
       (category === 'all' || auditCategory(a.action) === category) &&
       (actorSelect.value === 'all' || a.actor === actorSelect.value) &&
-      (!auditDay || localDay(a.created_at) === auditDay) &&
+      (!auditDay || localDay(a.created_at, displayZone) === auditDay) &&
       `${a.actor} ${a.action} ${actionNames[a.action] || ''} ${a.entity_label || a.entity} ${a.after?.spec?.name || a.before?.spec?.name || ''} ${a.after?.reason || ''} ${auditChanges(
         a,
       )

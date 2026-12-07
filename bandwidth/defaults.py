@@ -3,9 +3,10 @@
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 
+from bandwidth.audit import record_audit
 from bandwidth.config import CISCO_ISE_ACCOUNTING
-from bandwidth.engine import assign
-from bandwidth.models import AccountingRecord, Assignment, Audit, DefaultPlan, Policy, PolicyVersion, User
+from bandwidth.engine import assign, policy_versions
+from bandwidth.models import AccountingRecord, Assignment, DefaultPlan, Policy, User
 from bandwidth.schemas import PolicySpec, UserCreate
 
 
@@ -15,18 +16,9 @@ def lock_default(db, shared=False):
     return db.scalar(select(DefaultPlan).where(DefaultPlan.id == 1).with_for_update(read=shared))
 
 
-def latest(db, policy_id):
-    return db.scalar(
-        select(PolicyVersion)
-        .where(PolicyVersion.policy_id == policy_id)
-        .order_by(PolicyVersion.revision.desc())
-        .limit(1)
-    )
-
-
 def default_view(db):
     row = db.get(DefaultPlan, 1)
-    version = latest(db, row.policy_id) if row and row.policy_id else None
+    version = db.scalar(policy_versions(row.policy_id).limit(1)) if row and row.policy_id else None
     return {
         "configured": version is not None,
         "revision": row.revision if row else 0,
@@ -42,26 +34,22 @@ def provisioning_version(db):
         return None
     # All policy editors take the default lock first, then policy, then user.
     db.scalar(select(Policy).where(Policy.id == row.policy_id).with_for_update(read=True))
-    version = latest(db, row.policy_id)
+    version = db.scalar(policy_versions(row.policy_id).limit(1))
     return version if version.spec["enabled"] else None
 
 
 def assign_default(db, user, actor, version, at):
     spec = PolicySpec.model_validate(version.spec)
     assign(db, user.id, version.id, True, "immediate", at)
-    db.add(
-        Audit(
-            actor=actor,
-            action="assignment.default",
-            entity=f"user:{user.id}",
-            after={
-                "username": user.username,
-                "policy_id": version.policy_id,
-                "policy_name": spec.name,
-                "quota_bytes": spec.quota_bytes,
-                "effective_from": at.isoformat(),
-            },
-        )
+    record_audit(
+        db, actor, "assignment.default", f"user:{user.id}",
+        after={
+            "username": user.username,
+            "policy_id": version.policy_id,
+            "policy_name": spec.name,
+            "quota_bytes": spec.quota_bytes,
+            "effective_from": at.isoformat(),
+        },
     )
 
 
@@ -83,14 +71,7 @@ def register(db, username, actor, at, version=None, discovered=False):
         action = "user.restore"
     else:
         user = db.get(User, user_id)
-    db.add(
-        Audit(
-            actor=actor,
-            action=action,
-            entity=f"user:{user.id}",
-            after={"username": username},
-        )
-    )
+    record_audit(db, actor, action, f"user:{user.id}", after={"username": username})
     if version:
         assign_default(db, user, actor, version, at)
     return user, True

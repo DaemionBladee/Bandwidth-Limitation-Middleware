@@ -3,12 +3,24 @@ from typing import Annotated, Literal
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationInfo,
+    field_validator,
+    model_validator,
+)
 
 from bandwidth.permissions import Permission
 
 MAX_COUNTER = 9_000_000_000_000_000
 ANCPolicyName = Annotated[str, Field(min_length=1, max_length=120, pattern=r".*\S.*")]
+
+
+class LoginInput(BaseModel):
+    username: str = Field(min_length=1, max_length=200)
+    password: str = Field(min_length=1, max_length=512)
 
 
 class PolicySpec(BaseModel):

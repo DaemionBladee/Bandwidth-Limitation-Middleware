@@ -2,11 +2,16 @@
 
 from datetime import timedelta
 
-from sqlalchemy import delete, select, tuple_
+from sqlalchemy import delete, tuple_
 from sqlalchemy.dialects.postgresql import insert
 
 from bandwidth.accounting import CiscoISEAccounting
-from bandwidth.config import CISCO_ISE_ANC, ISE_ENDPOINTS_CHECKPOINT, MAX_ISE_ENDPOINT_TIMEOUT_MINUTES, settings
+from bandwidth.config import (
+    CISCO_ISE_ANC,
+    ISE_ENDPOINTS_CHECKPOINT,
+    MAX_ISE_ENDPOINT_TIMEOUT_MINUTES,
+    settings,
+)
 from bandwidth.db import utcnow
 from bandwidth.models import Checkpoint, ISEEndpointSession
 

@@ -3,9 +3,10 @@
 from fastapi import HTTPException
 from sqlalchemy import delete, func, select, text
 
+from bandwidth.audit import record_audit
 from bandwidth.auth import COOKIE, digest, effective_permissions, password_hash
 from bandwidth.db import utcnow
-from bandwidth.models import Admin, AdminSession, Audit
+from bandwidth.models import Admin, AdminSession
 
 
 def account_view(account):
@@ -47,13 +48,9 @@ def create_account(db, request, body, legacy=False):
     db.add(account)
     db.flush()
     result = account_view(account)
-    db.add(
-        Audit(
-            actor=actor,
-            action="admin.create" if legacy else "account.create",
-            entity=f"account:{account.id}",
-            after={"username": account.username} if legacy else result,
-        )
+    record_audit(
+        db, actor, "admin.create" if legacy else "account.create", f"account:{account.id}",
+        after={"username": account.username} if legacy else result,
     )
     return result
 
@@ -89,13 +86,9 @@ def manage_account(db, request, account_id, body, remove=False):
             account.password_hash = password_hash(body.password)
         db.flush()
         after = account_view(account)
-    db.add(
-        Audit(
-            actor=actor,
-            action="account.delete" if remove else "account.update",
-            entity=f"account:{account_id}",
-            before=before,
-            after={**after, "credentials_updated": body.password is not None} if after else None,
-        )
+    record_audit(
+        db, actor, "account.delete" if remove else "account.update", f"account:{account_id}",
+        before=before,
+        after={**after, "credentials_updated": body.password is not None} if after else None,
     )
     return {"deleted": True, "id": account_id} if remove else after

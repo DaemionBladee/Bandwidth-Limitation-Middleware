@@ -14,8 +14,10 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy import func, select, text, true
 
 from bandwidth.accounts import account_views
+from bandwidth.audit import audit_views
 from bandwidth.auth import authenticate
 from bandwidth.config import CISCO_ISE_ACCOUNTING, settings
+from bandwidth.dashboard_views import policy_views, status_view, user_views
 from bandwidth.db import engine, transaction, utcnow
 from bandwidth.defaults import default_view
 from bandwidth.models import AccountingRecord, ISEEndpointSession, User
@@ -91,10 +93,6 @@ def connected_endpoints(db, now):
 
 
 def dashboard_snapshot(timezone="UTC", now=None, *, principal=None):
-    # Import serializers after the API has been initialized; route handlers and
-    # the event stream use the same representations and authorization boundary.
-    from bandwidth.api import audit_views, policy_views, status_view, user_views
-
     now = now or utcnow()
     zone = validate_timezone(timezone)
     first_day = now.astimezone(zone).date() - timedelta(days=6)
@@ -119,7 +117,7 @@ def dashboard_snapshot(timezone="UTC", now=None, *, principal=None):
             {
                 "users": user_views(db, now),
                 "connected_endpoints": connected_endpoints(db, now),
-                "policies": policy_views(db),
+                "policies": policy_views(db, now),
                 "status": status_view(db),
                 "audit": audit_views(db, include_accounts=bool(principal and principal.role == "admin")),
                 "default_plan": default_view(db),
