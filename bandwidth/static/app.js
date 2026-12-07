@@ -160,10 +160,13 @@ function setText(selector, value) {
 }
 const isAdmin = () => accountAccess?.role === 'admin';
 const can = (permission) => isAdmin() || Boolean(accountAccess?.permissions?.includes(permission));
+const canDeleteSubscriber = (user) => Boolean(user?.manually_added) && can('subscribers.delete');
 function applyAccess() {
   $$('[data-permission]').forEach((node) => {
     const context = node.dataset.pageAction;
-    node.hidden = !can(node.dataset.permission) || Boolean(context && !context.split(' ').includes(activeTab));
+    node.hidden = !can(node.dataset.permission)
+      || Boolean(context && !context.split(' ').includes(activeTab))
+      || (node.hasAttribute('data-manual-subscriber') && !userById(menuUserId)?.manually_added);
   });
   $$('[data-admin-only]').forEach((node) => {
     node.hidden = !isAdmin() || Boolean(node.dataset.pageAction && node.dataset.pageAction !== activeTab);
@@ -196,6 +199,7 @@ function applyAccess() {
   const guarded = {
     '#policy-dialog': can(policyAction),
     '#user-dialog': can('subscribers.create'),
+    '#subscriber-delete-dialog': can('subscribers.delete'),
     '#assignment-dialog': can('assignments.update'),
     '#reset-dialog': can('usage.reset'),
     '#usage-dialog': can('accounting.submit'),
@@ -527,12 +531,13 @@ function applySnapshot(data) {
   renderTraffic();
   renderWorkers();
   if (detailUserId && $('#subscriber-dialog').open) {
-    renderDetail();
-    if (
-      JSON.stringify(previousUser) !== JSON.stringify(userById(detailUserId)) ||
-      previousAudit !== data.audit[0]?.id
-    )
-      loadHistory(detailUserId);
+    const user = userById(detailUserId);
+    if (!user) $('#subscriber-dialog').close();
+    else {
+      renderDetail();
+      if (JSON.stringify(previousUser) !== JSON.stringify(user) || previousAudit !== data.audit[0]?.id)
+        loadHistory(detailUserId);
+    }
   }
   applyAccess();
   updateClock();
@@ -648,7 +653,7 @@ function renderUserRow(user) {
     state?.confirmed && state.confirmed_generation !== state.generation
       ? `<span class="state-note">Last ${esc(state.confirmed_adapter || 'unknown')} · ${esc(state.confirmed.mode)}</span>`
       : '';
-  const hasRowActions = ['assignments.update', 'usage.reset', 'enforcement.reconcile'].some(can);
+  const hasRowActions = canDeleteSubscriber(user) || ['assignments.update', 'usage.reset', 'enforcement.reconcile'].some(can);
   return `<tr role="row">
     <td role="cell" class="subscriber-cell">
       <div class="subscriber-identity">
@@ -718,7 +723,7 @@ function renderUsers() {
     shown,
     (u) => u.id,
     renderUserRow,
-    (u) => JSON.stringify([u, displayZone]),
+    (u) => JSON.stringify([u, displayZone, accountAccess?.permissions]),
   );
   shown.forEach((user) => {
     const row = $(`#users-table tr[data-key="${user.id}"]`);
@@ -858,6 +863,8 @@ const actionNames = {
   'policy.delete': 'Policy removed',
   'user.create': 'Subscriber added',
   'user.discover': 'Subscriber discovered',
+  'user.delete': 'Subscriber deleted',
+  'user.restore': 'Subscriber restored',
   'assignment.change': 'Assignment changed',
   'assignment.default': 'Default plan assigned',
   'usage.reset': 'Subscriber usage reset',
@@ -1484,12 +1491,20 @@ function showMenu(id, anchor) {
     menu = $('#subscriber-actions');
   $('[data-action="reset"]', menu).disabled = !user?.period_id;
   $('[data-action="reconcile"]', menu).disabled = !user?.ise;
+  applyAccess();
   menu.showPopover();
   const rect = anchor.getBoundingClientRect(),
     height = menu.getBoundingClientRect().height;
   menu.style.left = `${Math.max(10, Math.min(innerWidth - 222, rect.right - 212))}px`;
   menu.style.top = `${rect.bottom + height + 8 < innerHeight ? rect.bottom + 5 : Math.max(10, rect.top - height - 5)}px`;
   $('[role=menuitem]:not(:disabled):not([hidden])', menu)?.focus({ preventScroll: true });
+}
+function confirmSubscriberDeletion(id) {
+  const user = userById(id);
+  if (!canDeleteSubscriber(user)) return;
+  $('#subscriber-delete-form').subscriber_id.value = user.id;
+  setText('#subscriber-delete-name', user.username);
+  openDialog('#subscriber-delete-dialog');
 }
 async function reconcile(id) {
   try {
@@ -1698,6 +1713,13 @@ formHandler('#user-form', async (form) => {
   await syncSnapshot();
   toast(user.default_assigned ? 'Subscriber added with the default quota plan' : 'Subscriber added');
   if (!user.default_assigned && policies.length && can('assignments.update')) assignUser(user.id);
+});
+formHandler('#subscriber-delete-form', async (form) => {
+  await api(`/users/${Number(form.subscriber_id.value)}`, { method: 'DELETE' });
+  $('#subscriber-delete-dialog').close();
+  toast('Subscriber deleted');
+  await syncSnapshot();
+  $('#subscriber-search').focus();
 });
 formHandler('#assignment-form', async (form) => {
   await api(`/users/${form.user_id.value}/assignment`, {
@@ -2014,7 +2036,7 @@ document.addEventListener('click', (event) => {
   if (button.dataset.action) {
     closeMenu();
     (menuAnchor?.isConnected ? menuAnchor : $(`[data-menu="${menuUserId}"]`))?.focus({ preventScroll: true });
-    ({ assign: assignUser, history: showHistory, reconcile, reset: openReset })[button.dataset.action]?.(
+    ({ assign: assignUser, history: showHistory, reconcile, reset: openReset, deleteSubscriber: confirmSubscriberDeletion })[button.dataset.action]?.(
       menuUserId,
     );
   }

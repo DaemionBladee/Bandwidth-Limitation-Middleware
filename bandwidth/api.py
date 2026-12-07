@@ -558,13 +558,37 @@ def create_user(body: UserCreate, actor=Depends(require_permission("subscribers.
         return {"id": user.id, "username": user.username, "default_assigned": version is not None}
 
 
+def lock_active_subscriber(db, user_id):
+    user = db.scalar(select(User).where(User.id == user_id, User.archived_at.is_(None)).with_for_update())
+    if not user:
+        raise HTTPException(404, "Subscriber not found")
+    return user
+
+
+@app.delete("/api/users/{user_id}", status_code=204)
+def delete_subscriber(user_id: int, actor=Depends(require_permission("subscribers.delete"))):
+    with transaction() as db:
+        user = lock_active_subscriber(db, user_id)
+        if not user.manually_added:
+            raise HTTPException(409, "Only manually added subscribers can be deleted")
+        now = utcnow()
+        user.archived_at = now
+        assignments = db.scalars(current_or_scheduled_assignments(now).where(Assignment.user_id == user_id))
+        for assignment in assignments:
+            if assignment.effective_from > now:
+                assignment.cancelled = True
+            else:
+                assignment.effective_until = now
+        evaluate(db, user_id, now)
+        audit(db, actor, "user.delete", f"user:{user_id}", before={"username": user.username})
+
+
 @app.put("/api/users/{user_id}/assignment")
 def assignment(user_id: int, body: AssignmentInput, actor=Depends(require_permission("assignments.update"))):
     with transaction() as db:
         # Lock policy before user, consistently with policy edits.
         lock_library_policy(db, body.policy_id)
-        if not db.get(User, user_id):
-            raise HTTPException(404, "User not found")
+        lock_active_subscriber(db, user_id)
         row = assign(db, user_id, latest_version(db, body.policy_id).id, body.enabled, body.application)
         audit(
             db,
@@ -592,7 +616,7 @@ def user_views(db, now):
     recorded = recent_recorded_usage(db, now)
     return [
         user_view(db, row, now, recorded.get(row.id, (0, 0)))
-        for row in db.scalars(select(User).order_by(User.id))
+        for row in db.scalars(select(User).where(User.archived_at.is_(None)).order_by(User.id))
     ]
 
 
@@ -628,6 +652,7 @@ def user_view(db, user, now, recorded_usage=None):
     return {
         "id": user.id,
         "username": user.username,
+        "manually_added": user.manually_added,
         "policy": spec.name if spec else None,
         "policy_id": version.policy_id if version else None,
         "revision": version.revision if version else None,
@@ -763,14 +788,13 @@ def reset_subscriber_usage(
     user_id: int, body: ResetUsageInput, actor=Depends(require_permission("usage.reset"))
 ):
     with transaction() as db:
-        if not db.get(User, user_id):
-            raise HTTPException(404, "Subscriber not found")
+        user = lock_active_subscriber(db, user_id)
         reset = reset_usage(db, user_id, body, actor)
         return {
             "reset_id": reset.id,
             "effective_at": reset.effective_at,
             "period_id": reset.new_period_id,
-            "user": user_view(db, db.get(User, user_id), utcnow()),
+            "user": user_view(db, user, utcnow()),
         }
 
 
@@ -782,7 +806,10 @@ def mock_accounting(body: Measurement, actor=Depends(require_permission("account
     if body.observed_at > utcnow():
         raise HTTPException(422, "Future accounting timestamps are not accepted")
     with transaction() as db:
-        if not db.scalar(select(User).where(User.username == body.username)):
+        user = db.scalar(select(User).where(User.username == body.username))
+        if user and user.archived_at:
+            raise HTTPException(409, "Add this subscriber again before submitting mock usage")
+        if not user:
             plan = default_view(db)
             if not plan["configured"] or not plan["spec"]["enabled"]:
                 raise HTTPException(

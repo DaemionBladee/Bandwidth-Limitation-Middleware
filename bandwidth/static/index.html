@@ -472,6 +472,10 @@
       <button role="menuitem" data-action="reset" data-permission="usage.reset" class="reset-action">
         <svg><use href="#i-reset" /></svg>Reset usage
       </button>
+      <button role="menuitem" data-action="deleteSubscriber" data-permission="subscribers.delete"
+        data-manual-subscriber class="danger-text" hidden>
+        <svg aria-hidden="true"><use href="#i-trash" /></svg>Delete subscriber
+      </button>
     </div>
     <dialog id="policy-dialog" class="form-dialog" aria-labelledby="policy-dialog-title">
       <form id="policy-form">
@@ -666,6 +670,30 @@
         <div class="dialog-footer">
           <button type="button" class="secondary close-dialog">Cancel</button
           ><button type="submit" class="primary">Create subscriber</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="subscriber-delete-dialog" class="form-dialog small-dialog"
+      aria-labelledby="subscriber-delete-title" aria-describedby="subscriber-delete-description">
+      <form id="subscriber-delete-form">
+        <div class="dialog-heading">
+          <h2 id="subscriber-delete-title">Delete subscriber?</h2>
+          <button type="button" class="icon-button close-dialog" aria-label="Close subscriber deletion">
+            <svg aria-hidden="true"><use href="#i-close" /></svg>
+          </button>
+        </div>
+        <div class="dialog-body">
+          <input name="subscriber_id" type="hidden" />
+          <p id="subscriber-delete-name" class="identity-callout"></p>
+          <p id="subscriber-delete-description">
+            The worker will clear any quota restrictions it manages for this subscriber. Their usage and change
+            history are kept. Add the same username to restore the subscriber.
+          </p>
+          <p class="error form-error" role="alert"></p>
+        </div>
+        <div class="dialog-footer">
+          <button type="button" class="secondary close-dialog" autofocus>Cancel</button>
+          <button type="submit" class="primary danger-button">Delete subscriber</button>
         </div>
       </form>
     </dialog>

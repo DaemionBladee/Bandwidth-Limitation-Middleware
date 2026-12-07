@@ -12,10 +12,11 @@ from sqlalchemy import select
 
 from bandwidth.auth import password_hash
 from bandwidth.config import CISCO_ISE_ANC, settings
-from bandwidth.db import transaction
+from bandwidth.db import transaction, utcnow
+from bandwidth.defaults import register
 from bandwidth.engine import assign
 from bandwidth.ise import ISEError, live_ise_adapter, read_ise_credentials
-from bandwidth.models import Admin, Audit, Policy, PolicyVersion, User
+from bandwidth.models import Admin, Audit, Policy, PolicyVersion
 from bandwidth.schemas import PolicySpec
 
 DEMO = PolicySpec(
@@ -76,11 +77,8 @@ def demo():
                 .order_by(PolicyVersion.revision.desc())
                 .limit(1)
             )
-        user = db.scalar(select(User).where(User.username == "demo@example.com"))
-        if not user:
-            user = User(username="demo@example.com")
-            db.add(user)
-            db.flush()
+        user, created = register(db, "demo@example.com", "demo", utcnow())
+        if created:
             assign(db, user.id, version.id, True, "immediate")
             db.add(Audit(actor="demo", action="assignment.create", entity=f"user:{user.id}"))
     print("Demo policy and subscriber are present (decimal GB and Mbps)")

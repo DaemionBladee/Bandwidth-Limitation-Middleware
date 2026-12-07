@@ -69,17 +69,24 @@ def register(db, username, actor, at, version=None, discovered=False):
     username = UserCreate(username=username).username
     user_id = db.scalar(
         insert(User)
-        .values(username=username)
+        .values(username=username, manually_added=not discovered)
         .on_conflict_do_nothing(index_elements=["username"])
         .returning(User.id)
     )
+    action = "user.discover" if discovered else "user.create"
     if user_id is None:
-        return db.scalar(select(User).where(User.username == username)), False
-    user = db.get(User, user_id)
+        query = select(User).where(User.username == username)
+        user = db.scalar(query if discovered else query.with_for_update())
+        if discovered or user.archived_at is None:
+            return user, False
+        user.archived_at = None
+        action = "user.restore"
+    else:
+        user = db.get(User, user_id)
     db.add(
         Audit(
             actor=actor,
-            action="user.discover" if discovered else "user.create",
+            action=action,
             entity=f"user:{user.id}",
             after={"username": username},
         )
@@ -125,7 +132,7 @@ def discover(db, measurements, source, now):
             )
         )
     )
-    unassigned = {user.username for user in users if user.id not in configured}
+    unassigned = {user.username for user in users if user.archived_at is None and user.id not in configured}
     if not unassigned:
         return
 

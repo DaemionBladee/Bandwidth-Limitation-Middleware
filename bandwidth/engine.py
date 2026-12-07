@@ -113,8 +113,8 @@ def quota_window(db, user_id, spec, assignment, at):
 
 def evaluate(db, user_id, at=None):
     now = at or utcnow()
-    lock_user(db, user_id)
-    assignment = effective_assignment(db, user_id, now, include_archived=False)
+    user = lock_user(db, user_id)
+    assignment = effective_assignment(db, user_id, now, include_archived=False) if user.archived_at is None else None
     state = db.get(EnforcementState, user_id)
     if not assignment and not state:
         return None, None, None

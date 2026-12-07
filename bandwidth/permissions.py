@@ -11,6 +11,7 @@ Permission = Literal[
     "default_plan.update",
     "default_plan.delete",
     "subscribers.create",
+    "subscribers.delete",
     "assignments.update",
     "usage.reset",
     "enforcement.reconcile",
@@ -57,6 +58,11 @@ PERMISSION_OPTIONS = [
         "code": "subscribers.create",
         "label": "Add subscribers",
         "description": "Register accounting identities; an enabled default is assigned automatically.",
+    },
+    {
+        "code": "subscribers.delete",
+        "label": "Delete manually added subscribers",
+        "description": "Remove manual subscribers and clear their managed quota restrictions while retaining usage history.",
     },
     {
         "code": "assignments.update",
