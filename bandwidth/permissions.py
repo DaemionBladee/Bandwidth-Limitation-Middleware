@@ -31,7 +31,7 @@ PERMISSION_OPTIONS = [
     {
         "code": "policies.update",
         "label": "Edit policies",
-        "description": "Change policies and their application timing for assigned subscribers.",
+        "description": "Update shared quota policies for assigned subscribers.",
     },
     {
         "code": "policies.delete",
@@ -46,7 +46,7 @@ PERMISSION_OPTIONS = [
     {
         "code": "default_plan.update",
         "label": "Edit default plan",
-        "description": "Edit or replace the default used for future subscribers.",
+        "description": "Edit the default policy for assigned subscribers or select a different default for new subscribers.",
     },
     {
         "code": "default_plan.delete",

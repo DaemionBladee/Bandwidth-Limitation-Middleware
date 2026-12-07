@@ -75,7 +75,7 @@ class PolicySpec(BaseModel):
 
 class PolicyEdit(BaseModel):
     spec: PolicySpec
-    application: Literal["immediate", "next_period"] = "immediate"
+    application: Literal["immediate"] = "immediate"
     expected_revision: int | None = Field(default=None, gt=0)
 
 

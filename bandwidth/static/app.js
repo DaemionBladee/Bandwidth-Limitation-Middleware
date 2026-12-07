@@ -672,7 +672,7 @@ function renderUserRow(user) {
         <span class="avatar" aria-hidden="true">${esc(initials(user.username))}</span>
         <div>
           <button class="subscriber-name" data-detail="${user.id}">${esc(user.username)}</button>
-          <small>${esc(user.policy || 'No policy assigned')}${user.revision ? ` · v${user.revision}` : ''}${user.policy && !user.enabled ? ' · disabled' : ''}</small>
+          <small>${esc(user.policy || 'No policy assigned')}${user.policy && !user.enabled ? ' · disabled' : ''}</small>
           ${user.pending.length ? '<span class="state-note">Policy change scheduled</span>' : ''}
         </div>
       </div>
@@ -1085,10 +1085,10 @@ function renderAudit() {
         category = auditCategory(a.action),
         day = localDay(a.created_at);
       const affected = a.after?.affected_users;
-      const context = a.action.startsWith('default_plan')
-        ? 'Used for future automatic assignments.'
-        : affected
-          ? `${affected.length} assigned subscriber${affected.length === 1 ? '' : 's'} · ${auditValue('application', a.after.application)}`
+      const context = affected?.length
+        ? `${affected.length} subscriber${affected.length === 1 ? '' : 's'} affected${a.after.application ? ` · ${auditValue('application', a.after.application)}` : ''}`
+        : a.action.startsWith('default_plan')
+          ? 'Automatic assignment settings'
           : a.after?.reason || '';
       const subject =
         a.after?.username ||
@@ -1416,12 +1416,12 @@ function editPolicy(id, purpose = 'policy') {
         : 'Define an allowance and the speeds that come with it.',
   );
   $('#default-plan-scope').hidden = purpose !== 'default';
-  $$('[data-policy-activation]').forEach((node) => (node.hidden = purpose === 'default'));
+  $('#policy-edit-scope').hidden = !policy;
   setText(
     '#policy-enabled-note',
     purpose === 'default'
-      ? 'Disabling pauses automatic assignment and new accounting discovery.'
-      : anc ? 'Disabling clears this account’s quota ANC assignments.' : 'Disabling requests the normal speed profile.',
+      ? 'Disabling pauses automatic assignment and restores normal access for subscribers on this plan.'
+      : anc ? 'Disabling clears managed ANC restrictions for subscribers on this plan.' : 'Disabling requests the normal speed profile.',
   );
   scheduleFields();
   openDialog('#policy-dialog');
@@ -1533,7 +1533,7 @@ function renderDetail() {
   setText(
     '#detail-policy',
     user.policy
-      ? `${user.policy} · v${user.revision}${user.pending.length ? ' · change scheduled' : ''}`
+      ? `${user.policy}${user.pending.length ? ' · change scheduled' : ''}`
       : 'No policy assigned',
   );
   const state = user.ise;
@@ -1684,11 +1684,7 @@ formHandler('#policy-form', async (form) => {
   } else
     await api(values.id ? `/policies/${values.id}` : '/policies', {
       method: values.id ? 'PUT' : 'POST',
-      body: JSON.stringify(
-        values.id
-          ? { spec, expected_revision: Number(values.revision), application: values.application }
-          : spec,
-      ),
+      body: JSON.stringify(values.id ? { spec, expected_revision: Number(values.revision) } : spec),
     });
   $('#policy-dialog').close();
   toast('Policy saved. Your change is recorded in history.');

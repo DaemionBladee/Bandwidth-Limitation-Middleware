@@ -722,15 +722,11 @@
               The default applies when a subscriber is registered or when Cisco ISE next reports an unassigned
               subscriber.
             </p>
-            <div class="form-section full" data-policy-activation>
-              <div>Activation<small>Choose when existing subscribers receive this change.</small></div>
-            </div>
-            <label class="full" data-policy-activation
-              >Apply changes<select name="application" aria-label="Apply changes">
-                <option value="immediate">Immediately · re-evaluate recorded usage</option>
-                <option value="next_period">At each subscriber’s next period boundary</option>
-              </select></label
-            ><label class="checkbox-label full"
+            <p id="policy-edit-scope" class="info-callout full" hidden>
+              Changes apply immediately to everyone on this plan. Recorded usage is evaluated against the
+              updated allowance and schedule.
+            </p>
+            <label class="checkbox-label full"
               ><input name="enabled" type="checkbox" checked /><span
                 >Policy enabled<small id="policy-enabled-note"
                   >Disabling requests the normal speed profile.</small

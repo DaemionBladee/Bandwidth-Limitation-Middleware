@@ -282,6 +282,50 @@ def lock_library_policy(db, policy_id):
     return policy
 
 
+def update_policy_spec(db, policy, previous, spec):
+    validate_plan_anc(spec, previous.spec)
+    version = PolicyVersion(
+        policy_id=policy.id, revision=previous.revision + 1, spec=spec.model_dump(mode="json")
+    )
+    policy.name = spec.name
+    db.add(version)
+    db.flush()
+
+    affected = (
+        current_or_scheduled_assignments(utcnow())
+        .with_only_columns(Assignment.user_id)
+        .where(PolicyVersion.policy_id == policy.id)
+    )
+    ids = db.scalars(select(User.id).where(User.id.in_(affected)).order_by(User.id).with_for_update()).all()
+    now = utcnow()
+    updated_users = []
+    for user_id in ids:
+        assignments = db.scalars(
+            current_or_scheduled_assignments(now)
+            .where(Assignment.user_id == user_id, PolicyVersion.policy_id == policy.id)
+        ).all()
+        for assignment in assignments:
+            if assignment.effective_from >= now:
+                assignment.version_id = version.id
+            else:
+                # Keep the former version for late-arriving accounting before the edit.
+                db.add(
+                    Assignment(
+                        user_id=user_id,
+                        version_id=version.id,
+                        enabled=assignment.enabled,
+                        effective_from=now,
+                        effective_until=assignment.effective_until,
+                        fresh_from=assignment.fresh_from,
+                    )
+                )
+                assignment.effective_until = now
+        if assignments:
+            evaluate(db, user_id, now)
+            updated_users.append(user_id)
+    return version, updated_users
+
+
 @app.get("/api/policies")
 def policies(actor=ReaderOnly):
     with transaction() as db:
@@ -362,6 +406,7 @@ def save_default(db, body, actor, create=False):
     if not create and row.revision != body.expected_revision:
         raise HTTPException(409, "The default plan changed; review the latest version")
     before = default_view(db)
+    affected_users = []
     if body.policy_id:
         policy = lock_library_policy(db, body.policy_id)
         latest_version(db, policy.id)
@@ -373,18 +418,18 @@ def save_default(db, body, actor, create=False):
         db.add(PolicyVersion(policy_id=policy.id, revision=1, spec=body.spec.model_dump(mode="json")))
     else:
         policy = lock_library_policy(db, row.policy_id)
-        version = latest_version(db, policy.id)
-        validate_plan_anc(body.spec, version.spec)
-        policy.name = body.spec.name
-        db.add(
-            PolicyVersion(
-                policy_id=policy.id, revision=version.revision + 1, spec=body.spec.model_dump(mode="json")
-            )
-        )
+        _, affected_users = update_policy_spec(db, policy, latest_version(db, policy.id), body.spec)
     row.policy_id, row.revision = policy.id, row.revision + 1
     db.flush()
     after = default_view(db)
-    audit(db, actor, "default_plan.create" if create else "default_plan.edit", "default-plan", before, after)
+    audit(
+        db,
+        actor,
+        "default_plan.create" if create else "default_plan.edit",
+        "default-plan",
+        before,
+        {**after, "affected_users": affected_users} if affected_users else after,
+    )
     return after
 
 
@@ -420,40 +465,22 @@ def remove_default_plan(
 
 @app.put("/api/policies/{policy_id}")
 def edit_policy(policy_id: int, body: PolicyEdit, actor=Depends(require_permission("policies.update"))):
-    now = utcnow()
     with transaction() as db:
         default = lock_default(db)
         policy = lock_library_policy(db, policy_id)
         old = latest_version(db, policy_id)
         if body.expected_revision != old.revision:
             raise HTTPException(409, "Policy revision changed; reload before editing")
-        validate_plan_anc(body.spec, old.spec)
-        spec = body.spec.model_dump(mode="json")
-        new = PolicyVersion(policy_id=policy_id, revision=old.revision + 1, spec=spec)
-        db.add(new)
-        policy.name = body.spec.name
+        new, ids = update_policy_spec(db, policy, old, body.spec)
         if default.policy_id == policy_id:
             default.revision += 1
-        db.flush()
-        ids = db.scalars(
-            current_or_scheduled_assignments(now)
-            .with_only_columns(Assignment.user_id)
-            .where(PolicyVersion.policy_id == policy_id, Assignment.effective_from <= now)
-            .distinct()
-            .order_by(Assignment.user_id)
-        ).all()
-        for user_id in ids:
-            lock_user(db, user_id)
-            current = effective_assignment(db, user_id, now)
-            if current and db.get(PolicyVersion, current.version_id).policy_id == policy_id:
-                assign(db, user_id, new.id, current.enabled, body.application, now)
         audit(
             db,
             actor,
             "policy.edit",
             f"policy:{policy_id}",
             before=old.spec,
-            after={"spec": spec, "application": body.application, "affected_users": ids},
+            after={"spec": new.spec, "application": body.application, "affected_users": ids},
         )
         return {"id": policy_id, "revision": new.revision, "affected_users": ids}
 
