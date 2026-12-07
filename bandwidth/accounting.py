@@ -9,16 +9,35 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Protocol
 
+from pydantic import ValidationError
 from sqlalchemy import DateTime, literal, select, tuple_, update
 from sqlalchemy.dialects.postgresql import insert
 
-from bandwidth.config import CISCO_ISE_ACCOUNTING, CISCO_ISE_ANC, ISE_ENDPOINTS_CHECKPOINT, settings
+from bandwidth.config import (
+    CISCO_ISE_ACCOUNTING,
+    CISCO_ISE_ANC,
+    ISE_ENDPOINTS_CHECKPOINT,
+    settings,
+)
 from bandwidth.db import utcnow
 from bandwidth.defaults import discover
-from bandwidth.engine import effective_assignment, ensure_period, evaluate, lock_user, quota_window
+from bandwidth.engine import (
+    effective_assignment,
+    ensure_period,
+    evaluate,
+    lock_user,
+    quota_window,
+)
 from bandwidth.ise_accounting import decode_envelope
-from bandwidth.models import AccountingRecord, Checkpoint, Inbox, Period, PolicyVersion, User
-from bandwidth.schemas import Measurement, PolicySpec, UserCreate
+from bandwidth.models import (
+    AccountingRecord,
+    Checkpoint,
+    Inbox,
+    Period,
+    PolicyVersion,
+    User,
+)
+from bandwidth.schemas import Measurement, PolicySpec
 from bandwidth.usage import attributed_bytes
 
 log = logging.getLogger(__name__)
@@ -38,8 +57,15 @@ class MockAccounting:
         rows = db.scalars(
             select(Inbox).where(Inbox.id > cursor.get("id", 0)).order_by(Inbox.id).limit(limit)
         ).all()
-        checkpoint = {"id": rows[-1].id if rows else cursor.get("id", 0)}
-        return [Measurement.model_validate(r.record) for r in rows], checkpoint, len(rows) == limit
+        checkpoint = {**cursor, "id": rows[-1].id if rows else cursor.get("id", 0)}
+        records = []
+        for row in rows:
+            try:
+                records.append(Measurement.model_validate(row.record))
+            except ValidationError:
+                # Keep older invalid rows for inspection and let later records proceed.
+                checkpoint["rejected_lines"] = checkpoint.get("rejected_lines", 0) + 1
+        return records, checkpoint, len(rows) == limit
 
 
 def radius_measurement(raw, *, require_counters=True):
@@ -211,7 +237,6 @@ class CiscoISEAccounting(JSONLAccounting):
                 checkpoint["out_of_scope"] = checkpoint.get("out_of_scope", 0) + 1
                 return None
             record = radius_measurement(raw, require_counters=self.require_counters)
-            UserCreate(username=record.username)
             if record.observed_at <= utcnow():
                 return record
         except (KeyError, TypeError, ValueError, OverflowError, OSError, RecursionError):
@@ -261,7 +286,7 @@ def cutover_ise_capture(db, previous_file):
         raise ValueError("The retained capture changed during verification. Stop the collector before switching.")
 
 
-def source_adapter():
+def source_adapter() -> AccountingSource:
     config = settings()
     if config.accounting_source == "mock":
         return MockAccounting()

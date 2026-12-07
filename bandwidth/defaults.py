@@ -84,7 +84,7 @@ def discover(db, measurements, source, now):
     missing = names - existing
     if missing and not version and source != CISCO_ISE_ACCOUNTING:
         raise ValueError(
-            f"Accounting user is not registered: {sorted(missing)[0]}; configure an enabled default plan or register the user"
+            f"Accounting user is not registered: {min(missing)}; configure an enabled default plan or register the user"
         )
     first_seen = {}
     for row in measurements:

@@ -16,6 +16,8 @@ from bandwidth.permissions import Permission
 
 MAX_COUNTER = 9_000_000_000_000_000
 ANCPolicyName = Annotated[str, Field(min_length=1, max_length=120, pattern=r".*\S.*")]
+SubscriberName = Annotated[str, Field(min_length=1, max_length=200, pattern=r"^[^\s\x00]+$")]
+AccountingKey = Annotated[str, Field(min_length=1, max_length=250, pattern=r"^[^\x00]+$")]
 
 
 class LoginInput(BaseModel):
@@ -139,7 +141,7 @@ class AdminCreate(BaseModel):
 
 
 class UserCreate(BaseModel):
-    username: str = Field(min_length=1, max_length=200, pattern=r"^\S+$")
+    username: SubscriberName
 
 
 class AccountAccess(BaseModel):
@@ -151,7 +153,7 @@ class AccountAccess(BaseModel):
 
     @model_validator(mode="after")
     def baseline_read(self):
-        self.permissions = ["read"] if self.role == "admin" else sorted(set(["read", *self.permissions]))
+        self.permissions = ["read"] if self.role == "admin" else sorted({"read", *self.permissions})
         return self
 
 
@@ -214,9 +216,9 @@ class AccountingSessionDetails(BaseModel):
 
 class Measurement(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    record_id: str = Field(min_length=1, max_length=250)
-    username: str = Field(min_length=1, max_length=200)
-    session_id: str = Field(min_length=1, max_length=250)
+    record_id: AccountingKey
+    username: SubscriberName
+    session_id: AccountingKey
     observed_at: datetime
     kind: Literal["delta", "cumulative"] = "cumulative"
     upload: int = Field(ge=0, le=MAX_COUNTER)

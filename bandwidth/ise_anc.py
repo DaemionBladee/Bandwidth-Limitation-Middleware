@@ -370,8 +370,11 @@ class ANCISE(ISEConnection):
                 raise ISEError(error)
         if active & moved:
             raise ISEError("An active device MAC belongs to more than one ISE username")
-        if any(username not in owners.get(mac, ()) for mac in reported_macs):
-            raise ISEError("A recently reported device is awaiting Cisco ISE ActiveList")
+        if reported_macs - active:
+            raise ISEError("A recently reported device is awaiting Cisco ISE ActiveList on a configured NAS")
+        # A replacement policy still needs a confirmed assignment owned by this quota.
+        if targets & retire.keys():
+            return False
         if any(verified.get(mac) == row.policy_name for mac, row in retire.items()):
             return False
         return not policy or bool(targets) and all(verified.get(mac) == policy for mac in targets)

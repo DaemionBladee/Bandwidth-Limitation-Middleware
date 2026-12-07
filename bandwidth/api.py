@@ -368,6 +368,8 @@ def mock_accounting(body: Measurement, actor=Depends(require_permission("account
                 raise HTTPException(
                     422, "Create this accounting user first or configure an enabled default plan"
                 )
+        # The reader advances by inbox ID. Serialize writes so IDs become visible in order.
+        db.execute(text("LOCK TABLE mock_accounting_inbox IN SHARE ROW EXCLUSIVE MODE"))
         db.add(Inbox(record=body.model_dump(mode="json")))
         record_audit(db, actor, "mock.accounting", f"record:{body.record_id}", after={"username": body.username})
     return {"status": "queued", "source": "mock"}

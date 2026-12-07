@@ -6,6 +6,7 @@ from xml.etree import ElementTree as ET
 
 from bandwidth.ise import ISEError
 
+
 def active_rows(client):
     response = client.get(
         "/admin/API/mnt/Session/ActiveList",

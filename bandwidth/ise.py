@@ -113,7 +113,8 @@ class Contract(BaseModel):
                 or "#" in path
             ):
                 raise ValueError("ISE paths must be absolute appliance-relative paths")
-            if set(part.split("}")[0] for part in path.split("{")[1:]) - {"username"}:
+            placeholders = {part.split("}")[0] for part in path.split("{")[1:]}
+            if placeholders - {"username"}:
                 raise ValueError("Only {username} is supported in paths")
         mappings = {(p.mode, p.download_kbps, p.upload_kbps) for p in self.profiles}
         if len(mappings) != len(self.profiles):
