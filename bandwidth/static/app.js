@@ -116,6 +116,23 @@ const date = (value, zone = displayZone, full = false) =>
         hourCycle: 'h23',
       }).format(new Date(value))
     : '—';
+function localDateTime(value, zone) {
+  if (!value) return '';
+  const parts = formatter(`local-date-time:${zone}`, {
+    timeZone: supportedZone(zone) ? zone : 'UTC',
+    calendar: 'iso8601',
+    numberingSystem: 'latn',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(new Date(value));
+  const { year, month, day, hour, minute, second } = Object.fromEntries(parts.map(({ type, value }) => [type, value]));
+  return `${year.padStart(4, '0')}-${month}-${day}T${hour}:${minute}:${second}`;
+}
 const zoneOffset = (zone) => {
   const minute = Math.floor(Date.now() / 60000);
   if (minute !== offsetMinute) {
@@ -1354,6 +1371,7 @@ async function loadANCPolicies(select, policy, request) {
     if (request === ancPolicyRequest) setText('#anc-policy-status', error.message);
   }
 }
+const customTimeFields = ['custom_start', 'custom_end'];
 function editPolicy(id, purpose = 'policy') {
   policyPurpose = purpose;
   const request = ++ancPolicyRequest;
@@ -1387,8 +1405,6 @@ function editPolicy(id, purpose = 'policy') {
       'reset_time',
       'monthly_day',
       'weekly_day',
-      'custom_start',
-      'custom_end',
       'repeat_interval_seconds',
       'expiry_action',
     ])
@@ -1402,7 +1418,16 @@ function editPolicy(id, purpose = 'policy') {
     form.elements.id.value = id;
     form.revision.value = policy.revision;
   }
-  populateZoneSelect(form.timezone, '', policy?.spec.timezone || displayZone);
+  const zone = policy?.spec.timezone || displayZone;
+  populateZoneSelect(form.timezone, '', zone);
+  form.dataset.savedTimezone = zone;
+  for (const name of customTimeFields) {
+    const input = form.elements[name];
+    const saved = policy?.spec[name] ?? '';
+    input.value = localDateTime(saved, zone);
+    input.dataset.savedTimestamp = saved;
+    input.dataset.savedLocalTime = input.value;
+  }
   setText(
     '#policy-dialog-title',
     purpose === 'default'
@@ -1434,11 +1459,20 @@ function editPolicy(id, purpose = 'policy') {
   updateClock();
 }
 function scheduleFields() {
-  const custom = $('#policy-form').period_type.value === 'custom';
-  $('#monthly-field').hidden = $('#policy-form').period_type.value !== 'monthly';
-  $('#weekly-field').hidden = $('#policy-form').period_type.value !== 'weekly';
+  const form = $('#policy-form');
+  const period = form.period_type.value;
+  const custom = period === 'custom';
+  $('#monthly-field').hidden = period !== 'monthly';
+  $('#weekly-field').hidden = period !== 'weekly';
   $$('[data-custom]').forEach((node) => (node.hidden = !custom));
   $$('[data-calendar]').forEach((node) => (node.hidden = custom));
+  for (const name of customTimeFields) form.elements[name].required = custom;
+}
+function customTimestamp(input, zone) {
+  // Keep the exact saved instant when the local time and timezone are unchanged.
+  if (input.value === input.dataset.savedLocalTime && zone === input.form.dataset.savedTimezone)
+    return input.dataset.savedTimestamp || null;
+  return input.value || null;
 }
 function newUser() {
   $('#user-form').reset();
@@ -1679,8 +1713,8 @@ formHandler('#policy-form', async (form) => {
     reset_time: values.reset_time || '00:00',
     monthly_day: Number(values.monthly_day) || 1,
     weekly_day: Number(values.weekly_day) || 0,
-    custom_start: custom ? values.custom_start || null : null,
-    custom_end: custom ? values.custom_end || null : null,
+    custom_start: custom ? customTimestamp(form.custom_start, values.timezone) : null,
+    custom_end: custom ? customTimestamp(form.custom_end, values.timezone) : null,
     repeat_interval_seconds:
       custom && values.repeat_interval_seconds ? Number(values.repeat_interval_seconds) : null,
     expiry_action: custom ? values.expiry_action || null : null,

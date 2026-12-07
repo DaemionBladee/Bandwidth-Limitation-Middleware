@@ -3,7 +3,7 @@ from typing import Annotated, Literal
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator, model_validator
 
 from bandwidth.permissions import Permission
 
@@ -40,6 +40,23 @@ class PolicySpec(BaseModel):
             raise ValueError("Use an IANA timezone, for example Asia/Yangon") from exc
         return value
 
+    @field_validator("custom_start", "custom_end")
+    @classmethod
+    def resolve_custom_time(cls, value: datetime | None, info: ValidationInfo) -> datetime | None:
+        timezone = info.data.get("timezone")
+        if value is None or value.utcoffset() is not None or not timezone or info.data.get("period_type") != "custom":
+            return value
+        zone = ZoneInfo(timezone)
+        # Match the calendar schedule's first occurrence when clocks go back.
+        try:
+            instant = value.replace(tzinfo=zone, fold=0).astimezone(UTC)
+            resolved = instant.astimezone(zone).replace(tzinfo=None)
+        except OverflowError as exc:
+            raise ValueError("Local time is outside the supported date range") from exc
+        if resolved != value:
+            raise ValueError(f"This local time does not exist in {timezone}. Choose another time.")
+        return instant
+
     @model_validator(mode="after")
     def validate_policy(self):
         rates = (
@@ -59,8 +76,6 @@ class PolicySpec(BaseModel):
         if self.period_type == "custom":
             if not self.custom_start or not self.custom_end:
                 raise ValueError("Custom policies require start and end timestamps")
-            if self.custom_start.utcoffset() is None or self.custom_end.utcoffset() is None:
-                raise ValueError("Custom timestamps must include a UTC offset")
             duration = (self.custom_end.astimezone(UTC) - self.custom_start.astimezone(UTC)).total_seconds()
             if duration <= 0:
                 raise ValueError("Custom end must be after start")

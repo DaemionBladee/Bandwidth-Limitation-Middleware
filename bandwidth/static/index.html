@@ -565,7 +565,7 @@
               ></label
             >
             <div class="form-section full">
-              <div>Reset schedule<small>Calendar boundaries follow the policy timezone.</small></div>
+              <div>Reset schedule<small>Schedule times use the selected policy timezone.</small></div>
             </div>
             <label
               >Period<select name="period_type" aria-label="Period">
@@ -602,12 +602,10 @@
                 <option value="UTC">UTC · UTC+00:00</option></select
               ><small id="policy-zone-preview">Policy time: —</small>
             </div>
-            <label data-custom hidden
-              >Start (with UTC offset)<input
-                name="custom_start"
-                placeholder="2026-11-01T00:00:00+06:30" /></label
-            ><label data-custom hidden
-              >End (with UTC offset)<input name="custom_end" placeholder="2026-11-02T00:00:00+06:30" /></label
+            <label class="policy-date-field" data-custom hidden
+              >Local start<input name="custom_start" type="datetime-local" step="1" /></label
+            ><label class="policy-date-field" data-custom hidden
+              >Local end<input name="custom_end" type="datetime-local" step="1" /></label
             ><label data-custom hidden
               >Repeat every (seconds, optional)<input
                 name="repeat_interval_seconds"

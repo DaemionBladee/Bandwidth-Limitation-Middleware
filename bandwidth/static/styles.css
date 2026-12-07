@@ -989,5 +989,5 @@ dialog::backdrop { background: var(--overlay); }
   .nav-item { justify-content: start; padding-inline: 5px; }
   .subscriber-toolbar .search-field { width: 100%; }
   .subscriber-controls { width: 100%; justify-content: space-between; }
-  .policy-basics { grid-column: 1/-1; }
+  .policy-basics, .policy-date-field { grid-column: 1/-1; }
 }
