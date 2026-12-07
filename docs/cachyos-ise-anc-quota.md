@@ -36,6 +36,8 @@ the ISE authorization profile. Set these options in your private `.env`.
 ISE_MODE=mock
 ISE_LIVE_ADAPTER=cisco-ise-anc
 ISE_BASE_URL=https://ise.example.com
+# Optional when the appliance hostname cannot be resolved from this PC.
+# ISE_CONNECT_IP=192.0.2.10
 ISE_CA_BUNDLE=/absolute/path/to/ise-ca.pem
 ISE_CONTRACT_FILE=/absolute/path/to/bandwidth-middleware/data/ise-anc.json
 ```
@@ -56,7 +58,9 @@ uv run --locked --python 3.12 python -m bandwidth.cli ise-credentials --username
 To rotate saved credentials, rerun the command with `--replace`. Use `ISE_CREDENTIALS_FILE` in `.env` if
 you store the file at a different private path.
 
-Use the certificate hostname and ensure that it resolves from the middleware PC. The API account needs read
+Use the certificate hostname in `ISE_BASE_URL`. If it does not resolve from the middleware PC, set
+`ISE_CONNECT_IP` to the actual ISE appliance IP. This works like `curl --resolve` for middleware requests
+and still verifies the certificate against the hostname. The API account needs read
 access to the ERS version, ANC policies and assignments, and MnT ActiveList. Live operation also requires
 permission to apply and clear ANC assignments. Use an ERS Admin account for these writes. ISE performs the
 needed session update as part of ANC.

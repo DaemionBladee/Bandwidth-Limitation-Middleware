@@ -2,6 +2,7 @@
 
 import json
 import ssl
+from ipaddress import ip_address
 from pathlib import Path
 from typing import Literal, Protocol
 from urllib.parse import quote, urlsplit
@@ -138,6 +139,25 @@ def render(value, bindings):
     return value
 
 
+class ISEAddressTransport(httpx.HTTPTransport):
+    def __init__(self, base_url: str, address: str, tls: ssl.SSLContext):
+        super().__init__(verify=tls)
+        self.origin = httpx.URL(base_url).copy_with(raw_path=b"/")
+        self.address = address
+
+    def handle_request(self, request: httpx.Request) -> httpx.Response:
+        if request.url.copy_with(raw_path=b"/") != self.origin:
+            raise ISEError("ISE requests must use the configured appliance origin")
+        # Dial the IP while retaining the original Host header and TLS hostname.
+        return super().handle_request(httpx.Request(
+            request.method,
+            request.url.copy_with(host=self.address),
+            headers=request.headers,
+            stream=request.stream,
+            extensions={**request.extensions, "sni_hostname": request.url.raw_host.decode("ascii")},
+        ))
+
+
 class ISEConnection:
     def __init__(self, config=None, transport=None):
         self.config = config or settings()
@@ -152,6 +172,10 @@ class ISEConnection:
             or parsed.path not in ("", "/")
         ):
             raise ISEError("ISE_BASE_URL must be an HTTPS appliance origin without credentials or path")
+        try:
+            self.connect_ip = str(ip_address(cfg.ise_connect_ip)) if cfg.ise_connect_ip else None
+        except ValueError:
+            raise ISEError("ISE_CONNECT_IP must be an IPv4 or IPv6 address") from None
         if not cfg.ise_contract_file:
             raise ISEError("Configure ISE_CONTRACT_FILE for Cisco ISE")
         self.auth = (
@@ -166,13 +190,16 @@ class ISEConnection:
         self.transport = transport
 
     def client(self):
+        transport = self.transport
+        if transport is None and self.connect_ip:
+            transport = ISEAddressTransport(self.config.ise_base_url, self.connect_ip, self.tls)
         return httpx.Client(
             base_url=self.config.ise_base_url,
             auth=self.auth,
             verify=self.tls,
             timeout=self.config.ise_timeout_seconds,
             follow_redirects=False,
-            transport=self.transport,
+            transport=transport,
         )
 
     def check_cisco_version(self, client, version, patch):

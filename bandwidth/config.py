@@ -22,6 +22,7 @@ class Settings(BaseSettings):
     ise_mode: str = "mock"
     ise_live_adapter: str = "contract"
     ise_base_url: str = ""
+    ise_connect_ip: str = ""
     ise_username: str = ""
     ise_password: str = ""
     ise_credentials_file: str = "data/ise-credentials.json"
