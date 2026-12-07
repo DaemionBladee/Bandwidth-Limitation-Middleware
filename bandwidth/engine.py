@@ -1,9 +1,8 @@
-from sqlalchemy import func, select
+from sqlalchemy import select
 
 from bandwidth.config import settings
 from bandwidth.db import utcnow
 from bandwidth.models import (
-    AccountingRecord,
     Assignment,
     Audit,
     EnforcementState,
@@ -16,6 +15,7 @@ from bandwidth.models import (
 from bandwidth.queue import enqueue
 from bandwidth.schedule import Window, window
 from bandwidth.schemas import PolicySpec
+from bandwidth.usage import window_usage
 
 
 def lock_user(db, user_id):
@@ -64,24 +64,15 @@ def ensure_period(db, user_id, version, bounds):
         )
     )
     if not period:
-        totals = db.execute(
-            select(
-                func.coalesce(func.sum(AccountingRecord.upload_bytes), 0),
-                func.coalesce(func.sum(AccountingRecord.download_bytes), 0),
-            ).where(
-                AccountingRecord.user_id == user_id,
-                AccountingRecord.observed_at >= bounds.start,
-                AccountingRecord.observed_at < bounds.end,
-            )
-        ).one()
+        upload, download = window_usage(db, user_id, bounds.start, bounds.end)
         period = Period(
             user_id=user_id,
             version_id=version.id,
             starts_at=bounds.start,
             ends_at=bounds.end,
             limit_bytes=version.spec["quota_bytes"],
-            upload_bytes=int(totals[0]),
-            download_bytes=int(totals[1]),
+            upload_bytes=int(upload),
+            download_bytes=int(download),
         )
         db.add(period)
         db.flush()

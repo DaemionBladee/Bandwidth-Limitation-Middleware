@@ -8,7 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from httpx import HTTPStatusError
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select, text
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from bandwidth.accounts import account_view, account_views, create_account, manage_account
 from bandwidth.auth import (
@@ -20,7 +20,7 @@ from bandwidth.auth import (
     require_permission,
     require_reader,
 )
-from bandwidth.config import CISCO_ISE_ACCOUNTING, CISCO_ISE_ANC, settings
+from bandwidth.config import CISCO_ISE_ACCOUNTING, CISCO_ISE_ANC, ISE_ENDPOINTS_CHECKPOINT, settings
 from bandwidth.dashboard import TIMEZONES, dashboard_snapshot, event_response
 from bandwidth.db import transaction, utcnow
 from bandwidth.defaults import default_view, lock_default, provisioning_version, register
@@ -122,6 +122,40 @@ def health():
     with transaction() as db:
         db.execute(text("SELECT 1"))
     return {"status": "ok"}
+
+
+@app.get("/ready")
+def readiness():
+    config = settings()
+    checks = {"ingest": config.accounting_source, "rollover": None}
+    if config.accounting_source == CISCO_ISE_ACCOUNTING:
+        checks["ise_endpoints"] = ISE_ENDPOINTS_CHECKPOINT
+    now = utcnow()
+    overdue = now - timedelta(seconds=30)
+    status = {}
+    try:
+        with transaction() as db:
+            for kind, checkpoint in checks.items():
+                job = db.scalar(select(Job).where(Job.dedupe_key == f"periodic:{kind}"))
+                if not job:
+                    status[kind] = "waiting for worker"
+                elif job.last_error or job.status not in ("pending", "running"):
+                    status[kind] = "job error"
+                elif job.available_at < overdue or (job.status == "running" and (
+                    job.lease_until is None or job.lease_until <= now
+                )):
+                    status[kind] = "overdue"
+                elif checkpoint and not db.get(Checkpoint, checkpoint):
+                    status[kind] = "waiting for first read"
+                else:
+                    status[kind] = "ok"
+    except SQLAlchemyError:
+        status = {"database": "unavailable"}
+    ready = all(result == "ok" for result in status.values())
+    return JSONResponse(
+        status_code=200 if ready else 503,
+        content={"status": "ready" if ready else "unavailable", "checks": status},
+    )
 
 
 class LoginInput(BaseModel):
@@ -840,6 +874,7 @@ def status_view(db):
                 "updated_at": c.updated_at,
                 "rejected_lines": c.cursor.get("rejected_lines", 0),
                 "dropped_messages": c.cursor.get("dropped_messages", 0),
+                "out_of_scope": c.cursor.get("out_of_scope", 0),
             }
             for c in db.scalars(select(Checkpoint))
         ],

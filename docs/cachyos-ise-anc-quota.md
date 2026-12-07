@@ -40,6 +40,11 @@ ISE_CA_BUNDLE=/absolute/path/to/ise-ca.pem
 ISE_CONTRACT_FILE=/absolute/path/to/bandwidth-middleware/data/ise-anc.json
 ```
 
+With the ANC adapter selected, accounting and endpoint sync accept reports from the `nas_ips` in this
+contract, including in mock mode. Set the RADIUS NAS addresses shown in ISE accounting. **Overview →
+Accounting input** counts reports skipped for NAS scope. Scope applies to new imports. Existing usage
+remains recorded, and already tracked endpoint sessions age out at the configured timeout.
+
 Save the API account once from the checkout. The command prompts for the password once and writes it to a
 private file under `data/`. The library, preflight, and worker reuse it. If you already set both
 `ISE_USERNAME` and `ISE_PASSWORD` in `.env`, they take precedence over the saved file.
@@ -80,6 +85,10 @@ the saved plan to enroll unassigned subscribers automatically. For plans using o
 4. Disconnect one of the pilot devices and wait for the scheduled reset. Confirm that ISE clears all
    middleware-managed pilot assignments, including the offline device, and returns the active devices to
    their normal rates. Reconnect the offline device and verify its Normal profile.
+
+When cumulative reports span a quota reset, the middleware estimates the split from time elapsed on each
+side. Shorter NAS Interim-Update intervals narrow this estimate. A first report or a counter decrease has
+no known start time and counts at the report timestamp.
 
 The middleware verifies assignment and clear against the ISE ANC inventory. Verify actual speed on Huawei
 during the pilot. Keep the configured ANC policies dedicated to this middleware. If changing appliances,

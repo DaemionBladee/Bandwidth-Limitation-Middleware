@@ -10,6 +10,7 @@ from tempfile import NamedTemporaryFile
 from dotenv import load_dotenv
 from sqlalchemy import select
 
+from bandwidth.accounting import cutover_ise_capture
 from bandwidth.auth import password_hash
 from bandwidth.config import CISCO_ISE_ANC, settings
 from bandwidth.db import transaction, utcnow
@@ -129,12 +130,17 @@ def save_ise_credentials(username=None, replace=False):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("command", choices=["bootstrap", "demo", "ise-credentials", "ise-preflight"])
+    parser.add_argument(
+        "command", choices=["bootstrap", "demo", "ise-credentials", "ise-preflight", "ise-capture-cutover"]
+    )
     parser.add_argument("--username")
     parser.add_argument("--replace", action="store_true", help="Replace the saved ISE credentials")
+    parser.add_argument("--previous-file", help="Retained capture consumed by both Cisco ISE readers")
     args = parser.parse_args()
     if args.replace and args.command != "ise-credentials":
         parser.error("--replace applies to ise-credentials")
+    if args.previous_file and args.command != "ise-capture-cutover":
+        parser.error("--previous-file applies to ise-capture-cutover")
     if args.command == "bootstrap":
         bootstrap(args.username if args.username is not None else "admin")
     elif args.command == "demo":
@@ -144,6 +150,17 @@ def main():
             save_ise_credentials(args.username, args.replace)
         except ISEError as exc:
             raise SystemExit(str(exc)) from None
+    elif args.command == "ise-capture-cutover":
+        if not args.previous_file:
+            parser.error("ise-capture-cutover requires --previous-file")
+        try:
+            with transaction() as db:
+                cutover_ise_capture(db, args.previous_file)
+        except ValueError as exc:
+            raise SystemExit(str(exc)) from None
+        except OSError:
+            raise SystemExit("Could not read the retained or replacement capture") from None
+        print("Both Cisco ISE checkpoints now point to the start of the replacement capture.")
     else:
         if not args.username or not args.username.strip():
             parser.error("ise-preflight requires --username for an active pilot subscriber")

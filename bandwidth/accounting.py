@@ -9,16 +9,17 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Protocol
 
-from sqlalchemy import select, tuple_
+from sqlalchemy import DateTime, literal, select, tuple_, update
 from sqlalchemy.dialects.postgresql import insert
 
-from bandwidth.config import CISCO_ISE_ACCOUNTING, settings
+from bandwidth.config import CISCO_ISE_ACCOUNTING, CISCO_ISE_ANC, ISE_ENDPOINTS_CHECKPOINT, settings
 from bandwidth.db import utcnow
 from bandwidth.defaults import discover
 from bandwidth.engine import effective_assignment, ensure_period, evaluate, lock_user, quota_window
 from bandwidth.ise_accounting import decode_envelope
 from bandwidth.models import AccountingRecord, Checkpoint, Inbox, Period, PolicyVersion, User
 from bandwidth.schemas import Measurement, PolicySpec, UserCreate
+from bandwidth.usage import attributed_bytes
 
 log = logging.getLogger(__name__)
 FILE_CHANGED = "Accounting file rotated/truncated; retain the old file and reconcile checkpoint"
@@ -190,11 +191,24 @@ class CiscoISEAccounting(JSONLAccounting):
     def __init__(self, path):
         super().__init__(path)
         self.name = CISCO_ISE_ACCOUNTING
+        config = settings()
+        self.allowed_nas = None
+        if config.ise_live_adapter == CISCO_ISE_ANC:
+            from bandwidth.ise import ISEError
+            from bandwidth.ise_anc import load_anc_contract
+
+            try:
+                self.allowed_nas = {str(ip) for ip in load_anc_contract(config.ise_contract_file).nas_ips}
+            except ISEError as exc:
+                raise ValueError(str(exc)) from None
 
     def read_record(self, line, checkpoint):
         try:
             raw = decode_envelope(json.loads(line), checkpoint)
             if raw is None:
+                return None
+            if self.allowed_nas is not None and self.allowed_nas.isdisjoint(raw["session_details"]["nas_addresses"]):
+                checkpoint["out_of_scope"] = checkpoint.get("out_of_scope", 0) + 1
                 return None
             record = radius_measurement(raw, require_counters=self.require_counters)
             UserCreate(username=record.username)
@@ -203,6 +217,48 @@ class CiscoISEAccounting(JSONLAccounting):
         except (KeyError, TypeError, ValueError, OverflowError, OSError, RecursionError):
             raise RejectedEnvelope from None
         raise RejectedEnvelope
+
+
+def cutover_ise_capture(db, previous_file):
+    config = settings()
+    if config.accounting_source != CISCO_ISE_ACCOUNTING or not config.accounting_file:
+        raise ValueError("Configure ACCOUNTING_SOURCE=cisco-ise-jsonl and ACCOUNTING_FILE for the replacement capture")
+    previous = CiscoISEAccounting(previous_file)
+    active_path = Path(config.accounting_file)
+    if not previous.path.is_file() or not active_path.is_file():
+        raise ValueError("The retained capture and configured replacement must both be files")
+    old_stat, new_stat = previous.path.stat(), active_path.stat()
+    if (old_stat.st_dev, old_stat.st_ino) == (new_stat.st_dev, new_stat.st_ino):
+        raise ValueError("Choose a replacement capture with a different inode")
+
+    sources = (CISCO_ISE_ACCOUNTING, ISE_ENDPOINTS_CHECKPOINT)
+    checkpoints = db.scalars(
+        select(Checkpoint).where(Checkpoint.source.in_(sources)).order_by(Checkpoint.source).with_for_update()
+    ).all()
+    if len(checkpoints) != len(sources):
+        raise ValueError("Both readers must finish the retained capture before switching files")
+
+    for checkpoint in checkpoints:
+        if checkpoint.cursor.get("offset") != old_stat.st_size:
+            raise ValueError(f"Finish reading the retained capture for {checkpoint.source} before switching files")
+        # Verify the old checkpoint against its inode and sampled content before advancing either reader.
+        _, verified, _ = previous.fetch(db, checkpoint.cursor, 1)
+        if verified["identity"] != f"{old_stat.st_dev}:{old_stat.st_ino}" or verified["offset"] != old_stat.st_size:
+            raise ValueError(f"Could not verify the retained capture for {checkpoint.source}")
+        pending = verified.get("pending_segments", {})
+        for message in pending.values():
+            message["offset"] -= old_stat.st_size
+        checkpoint.cursor = {
+            **verified,
+            "identity": f"{new_stat.st_dev}:{new_stat.st_ino}",
+            "offset": 0,
+            "sample_sha256": hashlib.sha256(b"").hexdigest(),
+        }
+    after = previous.path.stat()
+    if (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns) != (
+        old_stat.st_dev, old_stat.st_ino, old_stat.st_size, old_stat.st_mtime_ns
+    ):
+        raise ValueError("The retained capture changed during verification. Stop the collector before switching.")
 
 
 def source_adapter():
@@ -221,22 +277,48 @@ def source_adapter():
     )
 
 
-def difference(current, previous):
-    return current - previous if current >= previous else current
+def set_deltas(record, previous):
+    if previous is None:
+        record.upload_bytes, record.download_bytes = record.upload_counter, record.download_counter
+        record.upload_since = record.download_since = None
+        return
+    since = previous.observed_at if previous.observed_at < record.observed_at else None
+    for direction in ("upload", "download"):
+        counter = f"{direction}_counter"
+        value = getattr(record, counter)
+        prior = getattr(previous, counter)
+        # A counter decrease has an unknown restart time. Charge it at the report timestamp.
+        setattr(record, f"{direction}_bytes", value - prior if value >= prior else value)
+        setattr(record, f"{direction}_since", since if value >= prior else None)
 
 
-def adjust_periods(db, record, upload_delta, download_delta):
-    # Also correct completed periods and superseded policy views when a delayed
-    # cumulative sample changes the subsequent sample's contribution.
-    for period in db.scalars(
-        select(Period).where(
+def adjust_periods(db, record, sign=1):
+    if not record.upload_bytes and not record.download_bytes:
+        return
+    # Update all overlapping quota views, including retained periods affected by a late sample.
+    earliest = min(
+        record.upload_since or record.observed_at,
+        record.download_since or record.observed_at,
+    )
+    stamp = literal(record.observed_at, type_=DateTime(timezone=True))
+
+    def allocated(value, since):
+        interval_start = literal(since, type_=DateTime(timezone=True))
+        return sign * attributed_bytes(value, stamp, interval_start, Period.starts_at, Period.ends_at)
+
+    db.execute(
+        update(Period)
+        .where(
             Period.user_id == record.user_id,
             Period.starts_at <= record.observed_at,
-            Period.ends_at > record.observed_at,
+            Period.ends_at > earliest,
         )
-    ):
-        period.upload_bytes += upload_delta
-        period.download_bytes += download_delta
+        .values(
+            upload_bytes=Period.upload_bytes + allocated(record.upload_bytes, record.upload_since),
+            download_bytes=Period.download_bytes + allocated(record.download_bytes, record.download_since),
+        )
+        .execution_options(synchronize_session="fetch")
+    )
 
 
 def ingest_record(db, source, measurement: Measurement, now=None):
@@ -287,10 +369,6 @@ def ingest_record(db, source, measurement: Measurement, now=None):
             .order_by(AccountingRecord.observed_at, AccountingRecord.external_id)
             .limit(1)
         )
-        delta_up = difference(up, previous.upload_counter if previous else 0)
-        delta_down = difference(down, previous.download_counter if previous else 0)
-    else:
-        delta_up, delta_down = up, down
     record = AccountingRecord(
         source=source,
         external_id=measurement.record_id,
@@ -300,20 +378,16 @@ def ingest_record(db, source, measurement: Measurement, now=None):
         observed_at=measurement.observed_at,
         upload_counter=up,
         download_counter=down,
-        upload_bytes=delta_up,
-        download_bytes=delta_down,
         fingerprint=fingerprint,
         session_details=measurement.session_details.model_dump() if measurement.session_details else None,
     )
-    adjust_periods(db, record, delta_up, delta_down)
+    set_deltas(record, previous)
+    adjust_periods(db, record)
     db.add(record)
     if successor:
-        successor_up = difference(successor.upload_counter, up)
-        successor_down = difference(successor.download_counter, down)
-        adjust_periods(
-            db, successor, successor_up - successor.upload_bytes, successor_down - successor.download_bytes
-        )
-        successor.upload_bytes, successor.download_bytes = successor_up, successor_down
+        adjust_periods(db, successor, -1)
+        set_deltas(successor, record)
+        adjust_periods(db, successor)
     db.flush()
     # Materialize the historic effective period even if no scheduler was running then.
     assignment = effective_assignment(db, user.id, measurement.observed_at)

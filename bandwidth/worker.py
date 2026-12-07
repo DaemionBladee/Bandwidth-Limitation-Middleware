@@ -26,17 +26,22 @@ def schedule():
             if kind == "ise_endpoints" and not native_ise:
                 continue
             enqueue(db, kind, f"periodic:{kind}")
-        # Retry pending reads at startup, including after repairs made while stopped.
+        # Resume interrupted reads. A worker actively processing a job holds its row lock.
         now = utcnow()
         reads = ["periodic:ingest", "periodic:ise_endpoints"] if native_ise else ["periodic:ingest"]
-        db.execute(
-            update(Job)
+        restartable = (
+            select(Job.id)
             .where(
                 Job.dedupe_key.in_(reads),
-                Job.status == "pending",
-                Job.available_at > now,
+                (Job.status == "running") | ((Job.status == "pending") & (Job.available_at > now)),
             )
-            .values(available_at=now)
+            .order_by(Job.id)
+            .with_for_update(skip_locked=True)
+        )
+        db.execute(
+            update(Job)
+            .where(Job.id.in_(restartable))
+            .values(status="pending", available_at=now, lease_until=None, lease_token=None)
         )
 
 
@@ -62,7 +67,11 @@ def enforce(db, job, adapter=None):
         active_adapter = adapter or ise_adapter()
         if active_adapter.name != state.adapter:
             raise ValueError("Enforcement adapter changed; reevaluation required")
-        confirmed = active_adapter.reconcile(db, user, state.desired)
+        reported_sessions = job.payload.get("reported_sessions")
+        if reported_sessions:
+            confirmed = active_adapter.reconcile(db, user, state.desired, reported_sessions=reported_sessions)
+        else:
+            confirmed = active_adapter.reconcile(db, user, state.desired)
         if not confirmed:
             raise ValueError("Cisco ISE has not confirmed the requested enforcement")
         state.confirmed, state.confirmed_generation = state.desired.copy(), generation

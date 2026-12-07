@@ -1287,10 +1287,11 @@ function updateClock() {
     );
     const rejected = checkpoint?.rejected_lines;
     const dropped = checkpoint?.dropped_messages;
+    const outsideScope = checkpoint?.out_of_scope;
     setText(
       '#checkpoint',
       checkpoint
-        ? `Last read · ${date(checkpoint.updated_at)}${rejected ? ` · ${num(rejected)} rejected lines` : ''}${dropped ? ` · ${num(dropped)} incomplete messages dropped` : ''}`
+        ? `Last read · ${date(checkpoint.updated_at)}${rejected ? ` · ${num(rejected)} rejected lines` : ''}${dropped ? ` · ${num(dropped)} incomplete messages dropped` : ''}${outsideScope ? ` · ${num(outsideScope)} out of NAS scope` : ''}`
         : 'No checkpoint yet · start the background worker',
     );
   }

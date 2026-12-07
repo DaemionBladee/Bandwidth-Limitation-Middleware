@@ -51,7 +51,8 @@ def decode_record(body):
             fields.setdefault(key, re.sub(r"\\([,\\])", r"\1", value.strip()))
     status = fields["Acct-Status-Type"]
     username = fields["User-Name"]
-    nas = fields.get("NAS-IP-Address") or fields["NAS-Identifier"]
+    # Preserve the session ID used for existing records when a NAS identifier is present.
+    nas = fields.get("NAS-IP-Address") or fields.get("NAS-Identifier") or fields.get("NAS-IPv6-Address")
     session = fields["Acct-Session-Id"]
     timestamp = int(fields["Event-Timestamp"])
     if not all((username, nas, session)) or timestamp < 0:
@@ -81,6 +82,15 @@ def decode_record(body):
         "ipv4": address(fields.get("Framed-IP-Address", ""), 4),
         "ipv6": address(fields.get("Framed-IPv6-Address", ""), 6),
         "mac": station_mac(fields.get("Calling-Station-ID", "")),
+        "nas_addresses": sorted({
+            ip
+            for ip in (
+                address(fields.get("NAS-IP-Address", ""), 4),
+                address(fields.get("NAS-IP-Address", ""), 6),
+                address(fields.get("NAS-IPv6-Address", ""), 6),
+            )
+            if ip
+        }),
     }
     return raw
 

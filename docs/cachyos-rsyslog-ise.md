@@ -136,7 +136,25 @@ show usage against that quota.
 
 Native ingestion supports the `CISE_RADIUS_Accounting` format with sequence, segment count, and zero-based segment number captured by the supplied rsyslog listener. Each complete Start, Interim-Update, or Stop is one accounting event. The worker uses `Event-Timestamp` and the RADIUS cumulative counters. The endpoint list follows these accounting events. Its initial population depends on which sessions have reported to your capture. Keep the selected file append-only. If you retest with a replacement file, use a new pilot database so an old checkpoint or previously imported usage cannot affect the result.
 
-When a reboot changes the filesystem device number, the Cisco ISE readers can resume from their saved offsets if the inode and sampled capture bytes match. An older checkpoint without a sample replays the same-inode capture once and deduplicates previously imported events. File replacement or truncation still requires a planned checkpoint cutover.
+When a reboot changes the filesystem device number, the Cisco ISE readers can resume from their saved offsets if the inode and sampled capture bytes match. An older checkpoint without a sample replays the same-inode capture once and deduplicates previously imported events.
+
+### Rotate the native capture
+
+1. Stop the ISE syslog collector. Restart the middleware against the current capture and let both
+   accounting and endpoint sync catch up. Then stop the middleware.
+2. Rename the capture to a retained path on the same filesystem. Create the replacement at
+   `ACCOUNTING_FILE` with the collector's existing ownership and permissions.
+3. From the checkout, run:
+
+   ```sh
+   uv run --locked --python 3.12 python -m bandwidth.cli ise-capture-cutover --previous-file /absolute/path/to/retained-capture.jsonl
+   ```
+
+   The command verifies that both readers reached the end of the retained file before switching their
+   checkpoints together. If a reader has bytes left, temporarily point `ACCOUNTING_FILE` to the retained
+   file, let it finish, then restore the replacement path and repeat the cutover.
+4. Start the collector and middleware. Check `curl -f http://127.0.0.1:8000/ready` and **Overview →
+   Background activity** after the worker starts. Keep the retained capture for recovery and verification.
 
 ## 3. Run the read-only ISE preflight
 

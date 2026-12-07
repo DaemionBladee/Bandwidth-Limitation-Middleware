@@ -12,11 +12,11 @@ from pydantic import BaseModel, ConfigDict, Field, IPvAnyAddress, model_validato
 from sqlalchemy import func, select
 
 from bandwidth.config import CISCO_ISE_ANC, settings
-from bandwidth.db import transaction
+from bandwidth.db import transaction, utcnow
 from bandwidth.ise import ISEConnection, ISEError
 from bandwidth.ise_accounting import station_mac
 from bandwidth.ise_mnt import active_rows, nas_addresses
-from bandwidth.models import ANCManagedEndpoint, EnforcementState, User
+from bandwidth.models import ANCManagedEndpoint, EnforcementState, ISEEndpointSession, User
 from bandwidth.queue import enqueue
 from bandwidth.schemas import ANCPolicyName
 
@@ -50,6 +50,13 @@ class ANCContract(BaseModel):
         if len(rates) != len(self.limited_rates) or len(names) != len(self.limited_rates):
             raise ValueError("Each ANC policy must map to one unique Limited rate pair")
         return self
+
+
+def load_anc_contract(path):
+    try:
+        return ANCContract.model_validate_json(Path(path).read_text())
+    except (OSError, ValueError) as exc:
+        raise ISEError("Invalid Cisco ISE ANC quota contract. Check ISE_CONTRACT_FILE.") from exc
 
 
 def mac_address(value):
@@ -115,12 +122,12 @@ def queue_anc_reports(db, now, records):
             ANCManagedEndpoint.mac.in_({mac for _, mac in reports}),
         )
     ).tuples().all())
-    pending, moved = {}, {}
+    pending, moved = defaultdict(list), {}
     for record, mac in reports:
         previous = previous_owners.get(mac)
         if previous == record.username:
             continue
-        pending[record.username] = record.record_id
+        pending[record.username].append(record)
         if previous:
             moved[previous] = record.record_id
     for user, state in db.execute(
@@ -128,13 +135,18 @@ def queue_anc_reports(db, now, records):
         .join(EnforcementState, EnforcementState.user_id == User.id)
         .where(User.username.in_(pending.keys() | moved.keys()), EnforcementState.adapter == CISCO_ISE_ANC)
     ):
+        pending_reports = pending.get(user.username, []) if state.desired["mode"] == "LIMITED" else []
         event_id = moved.get(user.username)
-        if not event_id and state.desired["mode"] == "LIMITED":
-            event_id = pending.get(user.username)
+        if not event_id and pending_reports:
+            event_id = pending_reports[-1].record_id
         if event_id:
             enqueue(
                 db, "enforce", f"anc-session:{user.id}:{state.generation}:{event_id}",
-                {"user_id": user.id, "generation": state.generation},
+                {
+                    "user_id": user.id,
+                    "generation": state.generation,
+                    "reported_sessions": sorted({record.session_id for record in pending_reports}),
+                },
             )
 
 
@@ -143,10 +155,7 @@ class ANCISE(ISEConnection):
 
     def __init__(self, config=None, transport=None):
         super().__init__(config, transport)
-        try:
-            self.contract = ANCContract.model_validate_json(Path(self.config.ise_contract_file).read_text())
-        except (OSError, ValueError) as exc:
-            raise ISEError("Invalid Cisco ISE ANC quota contract") from exc
+        self.contract = load_anc_contract(self.config.ise_contract_file)
         self.origin = appliance_key(self.config)
         self.rates = {(r.download_kbps, r.upload_kbps): r.policy_name for r in self.contract.limited_rates}
 
@@ -259,7 +268,7 @@ class ANCISE(ISEConnection):
         except READ_ERRORS as exc:
             raise ISEError(f"Cisco ISE ANC preflight failed ({type(exc).__name__})") from None
 
-    def reconcile(self, db, user, desired):
+    def reconcile(self, db, user, desired, *, reported_sessions=()):
         policy = None
         if desired["mode"] == "LIMITED":
             policy = desired.get("anc_policy_name") or self.contract.policy_name
@@ -282,16 +291,30 @@ class ANCISE(ISEConnection):
         }
         if not owned and not policy:
             return True
+        reported_macs = set()
+        if policy and reported_sessions:
+            # A Stop or an expired accounting session no longer needs an ANC assignment.
+            cutoff = utcnow() - timedelta(minutes=self.config.ise_endpoint_timeout_minutes)
+            session = ISEEndpointSession
+            macs = db.scalars(
+                select(session.session_details["mac"].as_string()).where(
+                    session.username == user.username,
+                    session.session_id.in_(reported_sessions),
+                    session.observed_at > cutoff,
+                    session.session_details["status"].as_string() != "Stop",
+                )
+            )
+            reported_macs = {mac for value in macs if (mac := mac_address(value))}
         try:
             with self.client() as client:
                 self.check_cisco_version(client, self.contract.version, self.contract.patch)
-                return self.reconcile_devices(db, client, user.username, policy, owned)
+                return self.reconcile_devices(db, client, user.username, policy, owned, reported_macs)
         except httpx.HTTPStatusError as exc:
             raise ISEError(f"Cisco ISE ANC read returned HTTP {exc.response.status_code}") from None
         except READ_ERRORS as exc:
             raise ISEError(f"Cisco ISE ANC read failed ({type(exc).__name__})") from None
 
-    def reconcile_devices(self, db, client, username, policy, owned):
+    def reconcile_devices(self, db, client, username, policy, owned, reported_macs):
         active, owners = self.enrolled_devices(client, username) if policy else (set(), {})
         moved = {mac for mac in active | owned.keys() if owners.get(mac, set()) - {username}}
         retire = {mac: row for mac, row in owned.items() if row.policy_name != policy or mac in moved}
@@ -339,6 +362,8 @@ class ANCISE(ISEConnection):
                 raise ISEError(error)
         if active & moved:
             raise ISEError("An active device MAC belongs to more than one ISE username")
+        if any(username not in owners.get(mac, ()) for mac in reported_macs):
+            raise ISEError("A recently reported device is awaiting Cisco ISE ActiveList")
         if any(verified.get(mac) == row.policy_name for mac, row in retire.items()):
             return False
         return not policy or bool(targets) and all(verified.get(mac) == policy for mac in targets)

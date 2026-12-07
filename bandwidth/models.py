@@ -134,6 +134,8 @@ class AccountingRecord(Base):
     download_counter: Mapped[int] = mapped_column(BigInteger)
     upload_bytes: Mapped[int] = mapped_column(BigInteger)
     download_bytes: Mapped[int] = mapped_column(BigInteger)
+    upload_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    download_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     fingerprint: Mapped[str] = mapped_column(String(64))
     session_details: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True))
 

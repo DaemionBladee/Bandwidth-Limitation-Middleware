@@ -182,6 +182,7 @@ class AccountingSessionDetails(BaseModel):
     ipv4: str | None = Field(default=None, max_length=15)
     ipv6: str | None = Field(default=None, max_length=64)
     mac: str | None = Field(default=None, max_length=17)
+    nas_addresses: list[str] = Field(default_factory=list)
 
 
 class Measurement(BaseModel):

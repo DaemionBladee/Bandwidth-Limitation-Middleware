@@ -29,6 +29,7 @@ make bootstrap
 ```
 
 Open [the dashboard](http://127.0.0.1:8000/) and sign in as `admin`. The [health endpoint](http://127.0.0.1:8000/health) reports whether the API can reach PostgreSQL.
+`curl -f http://127.0.0.1:8000/ready` also checks whether the required worker jobs and accounting readers are running.
 
 ## Try the dashboard
 
