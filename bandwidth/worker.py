@@ -78,7 +78,7 @@ def enforce(db, job, adapter=None):
         state.confirmed_adapter = active_adapter.name
         state.confirmed_at, state.status, state.last_error = utcnow(), "confirmed", None
         attempt.outcome = "mock_confirmed" if active_adapter.name == "mock" else "confirmed"
-        job.status, job.last_error = "done", None
+        job.status, job.last_error, job.last_error_at = "done", None, None
     except Exception as exc:
         # Adapter exceptions are deliberately sanitized: no upstream bodies/secrets.
         error = (
@@ -87,11 +87,12 @@ def enforce(db, job, adapter=None):
         attempt.outcome, attempt.error = "failed", error
         job.attempts += 1
         state.last_error, job.last_error = error, error
+        job.last_error_at = utcnow()
         if job.attempts >= settings().enforcement_max_attempts:
             job.status, state.status = "failed", "failed"
         else:
             job.status, state.status = "pending", "pending"
-            job.available_at = utcnow() + timedelta(seconds=min(300, 2**job.attempts))
+            job.available_at = job.last_error_at + timedelta(seconds=min(300, 2**job.attempts))
     state.updated_at = utcnow()
 
 
@@ -139,16 +140,19 @@ def process(claimed, adapter=None):
                 raise ValueError("Unknown job kind")
             if job.kind in PERIODIC:
                 job.status, job.last_error, job.attempts = "pending", None, 0
+                job.last_error_at = None
                 job.available_at = utcnow() + timedelta(seconds=interval)
             job.lease_until, job.lease_token = None, None
     except Exception as exc:
         # A failed file read rolls back the imported data and its checkpoint together.
+        failed_at = utcnow()
         log.error("Job %s failed (%s)", job_id, type(exc).__name__)
         with transaction() as db:
             job = db.scalar(select(Job).where(Job.id == job_id).with_for_update())
             if job.lease_token == token:
                 detail = str(exc) if type(exc) is ValueError else type(exc).__name__
                 job.status, job.last_error = "pending", f"Job failed: {detail}"
+                job.last_error_at = failed_at
                 job.attempts += 1
                 job.available_at = utcnow() + timedelta(seconds=min(300, 2 ** min(job.attempts, 8)))
                 job.lease_until, job.lease_token = None, None

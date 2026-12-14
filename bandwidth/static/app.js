@@ -1184,7 +1184,13 @@ function renderWorkers() {
     (row) =>
       `<div class="job-row"><span>${row.label}</span>${badge(row.state, row.error ? 'danger' : 'neutral')}</div>`,
   );
-  setText('#worker-errors', snapshot.status.worker_errors.map((j) => `${labels[j.kind] || j.kind}: ${j.error}`).join('\n'));
+  const errors = snapshot.status.worker_errors.map(({ kind, error, last_error_at }) => {
+    const timestamp = last_error_at
+      ? localDateTime(last_error_at, displayZone).replace('T', ' ')
+      : 'Time unavailable';
+    return `[${timestamp}] ${labels[kind] || kind}: ${error}`;
+  });
+  setText('#worker-errors', errors.join('\n'));
 }
 function updateCountdowns() {
   $$('[data-countdown]').forEach((node) => {

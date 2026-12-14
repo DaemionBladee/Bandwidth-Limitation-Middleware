@@ -229,8 +229,13 @@ def status_view(db):
             for c in db.scalars(select(Checkpoint))
         ],
         "worker_errors": [
-            {"kind": j.kind, "error": j.last_error, "attempts": j.attempts}
-            for j in db.scalars(
+            {
+                "kind": job.kind,
+                "error": job.last_error,
+                "attempts": job.attempts,
+                "last_error_at": job.last_error_at,
+            }
+            for job in db.scalars(
                 select(Job).where(Job.last_error.is_not(None)).order_by(Job.id.desc()).limit(20)
             )
         ],
