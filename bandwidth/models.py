@@ -200,6 +200,7 @@ class Job(Base):
     lease_token: Mapped[str | None] = mapped_column(String(64))
     last_error: Mapped[str | None] = mapped_column(Text)
     last_error_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_error_dismissed: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
 
 
 class EnforcementAttempt(Base):

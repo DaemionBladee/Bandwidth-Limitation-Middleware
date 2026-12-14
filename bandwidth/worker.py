@@ -79,6 +79,7 @@ def enforce(db, job, adapter=None):
         state.confirmed_at, state.status, state.last_error = utcnow(), "confirmed", None
         attempt.outcome = "mock_confirmed" if active_adapter.name == "mock" else "confirmed"
         job.status, job.last_error, job.last_error_at = "done", None, None
+        job.last_error_dismissed = False
     except Exception as exc:
         # Adapter exceptions are deliberately sanitized: no upstream bodies/secrets.
         error = (
@@ -88,6 +89,7 @@ def enforce(db, job, adapter=None):
         job.attempts += 1
         state.last_error, job.last_error = error, error
         job.last_error_at = utcnow()
+        job.last_error_dismissed = False
         if job.attempts >= settings().enforcement_max_attempts:
             job.status, state.status = "failed", "failed"
         else:
@@ -141,6 +143,7 @@ def process(claimed, adapter=None):
             if job.kind in PERIODIC:
                 job.status, job.last_error, job.attempts = "pending", None, 0
                 job.last_error_at = None
+                job.last_error_dismissed = False
                 job.available_at = utcnow() + timedelta(seconds=interval)
             job.lease_until, job.lease_token = None, None
     except Exception as exc:
@@ -153,6 +156,7 @@ def process(claimed, adapter=None):
                 detail = str(exc) if type(exc) is ValueError else type(exc).__name__
                 job.status, job.last_error = "pending", f"Job failed: {detail}"
                 job.last_error_at = failed_at
+                job.last_error_dismissed = False
                 job.attempts += 1
                 job.available_at = utcnow() + timedelta(seconds=min(300, 2 ** min(job.attempts, 8)))
                 job.lease_until, job.lease_token = None, None

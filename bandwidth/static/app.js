@@ -816,6 +816,7 @@ const actionNames = {
   'assignment.default': 'Default plan assigned',
   'usage.reset': 'Subscriber usage reset',
   'enforcement.retry': 'Enforcement reconciliation requested',
+  'worker.errors.clear': 'Worker log cleared',
   'mock.accounting': 'Mock accounting submitted',
   'admin.create': 'Administrator created',
   'account.create': 'Account created',
@@ -835,7 +836,7 @@ const auditCategory = (action) =>
         ? 'subscribers'
         : action.startsWith('admin') || action.startsWith('account.')
           ? 'security'
-          : action.startsWith('enforcement')
+          : action.startsWith('enforcement') || action.startsWith('worker.')
             ? 'enforcement'
             : 'usage';
 const categoryNames = {
@@ -876,6 +877,7 @@ const fieldNames = {
   default_status: 'Default plan',
   anc_policy_name: 'ANC policy',
   generation: 'Reconciliation attempt',
+  cleared_entries: 'Log entries cleared',
   role: 'Account role',
   permissions: 'Assigned permissions',
   credentials_updated: 'Credentials updated',
@@ -1163,7 +1165,7 @@ function renderWorkers() {
   };
   const rows = Object.entries(labels).map(([kind, label]) => {
     const jobs = snapshot.status.jobs.filter((j) => j.kind === kind),
-      error = snapshot.status.worker_errors.some((e) => e.kind === kind);
+      error = jobs.some((job) => job.error_count > 0);
     return {
       kind,
       label,
@@ -1191,6 +1193,8 @@ function renderWorkers() {
     return `[${timestamp}] ${labels[kind] || kind}: ${error}`;
   });
   setText('#worker-errors', errors.join('\n'));
+  const clearButton = $('#clear-worker-log');
+  clearButton.disabled = errors.length === 0 || clearButton.getAttribute('aria-busy') === 'true';
 }
 function updateCountdowns() {
   $$('[data-countdown]').forEach((node) => {
@@ -1852,6 +1856,21 @@ $('#account-role').addEventListener('change', () => {
   accountRoleFields();
 });
 $('#new-admin').addEventListener('click', () => openAccount());
+$('#clear-worker-log').addEventListener('click', async (event) => {
+  const button = event.currentTarget;
+  button.disabled = true;
+  button.setAttribute('aria-busy', 'true');
+  try {
+    await api('/status/worker-errors/clear', { method: 'POST' });
+    await syncSnapshot();
+    toast('Worker log cleared');
+  } catch (error) {
+    toast(error.message, true);
+  } finally {
+    button.removeAttribute('aria-busy');
+    if (snapshot) renderWorkers();
+  }
+});
 $('#policy-form').period_type.addEventListener('change', scheduleFields);
 $('#policy-zone-search').addEventListener('input', (event) =>
   populateZoneSelect($('#policy-timezone'), event.target.value),

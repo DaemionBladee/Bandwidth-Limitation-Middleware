@@ -373,6 +373,8 @@ svg {
 .panel-heading p, .default-plan-heading p { color: var(--muted); font-size: 12px; margin-top: 3px; }
 .panel-body { font-size: 13px; }
 .panel-body p + p, .panel-body button, .panel-body .error { margin-top: 10px; }
+.accounting-controls { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.accounting-controls button { flex: none; margin-top: 0; }
 .traffic-panel, .operations-grid > :first-child { padding: 8px 22px 15px 0; }
 .mode-panel, .accounting-panel { padding: 8px 0 15px 22px; }
 .chart-switch { display: flex; gap: 2px; border: 1px solid var(--line); border-radius: var(--radius); padding: 2px; }

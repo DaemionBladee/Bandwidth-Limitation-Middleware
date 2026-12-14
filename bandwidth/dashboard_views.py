@@ -213,9 +213,9 @@ def status_view(db):
         "accounting_poll_seconds": config.accounting_poll_seconds,
         "live_adapter_selected": config.ise_mode == "live",
         "jobs": [
-            {"kind": kind, "status": status, "count": count}
-            for kind, status, count in db.execute(
-                select(Job.kind, Job.status, func.count()).group_by(Job.kind, Job.status)
+            {"kind": kind, "status": status, "count": count, "error_count": error_count}
+            for kind, status, count, error_count in db.execute(
+                select(Job.kind, Job.status, func.count(), func.count(Job.last_error)).group_by(Job.kind, Job.status)
             )
         ],
         "checkpoints": [
@@ -236,7 +236,10 @@ def status_view(db):
                 "last_error_at": job.last_error_at,
             }
             for job in db.scalars(
-                select(Job).where(Job.last_error.is_not(None)).order_by(Job.id.desc()).limit(20)
+                select(Job)
+                .where(Job.last_error.is_not(None), Job.last_error_dismissed.is_(False))
+                .order_by(Job.id.desc())
+                .limit(20)
             )
         ],
     }

@@ -345,7 +345,10 @@
                   <span id="accounting-mode" class="badge neutral"></span>
                 </div>
                 <div class="panel-body">
-                  <p id="accounting-schedule" class="muted"></p>
+                  <div class="accounting-controls">
+                    <p id="accounting-schedule" class="muted"></p>
+                    <button id="clear-worker-log" type="button" class="text-button" data-admin-only hidden disabled>Clear log</button>
+                  </div>
                   <button id="mock-usage" data-permission="accounting.submit" class="secondary">
                     <svg><use href="#i-plus" /></svg>Submit mock usage
                   </button>

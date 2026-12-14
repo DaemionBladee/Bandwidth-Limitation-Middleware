@@ -5,7 +5,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from sqlalchemy import select, text
+from sqlalchemy import select, text, update
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from bandwidth.accounts import (
@@ -379,6 +379,24 @@ def mock_accounting(body: Measurement, actor=Depends(require_permission("account
 def status(actor=ReaderOnly):
     with transaction() as db:
         return status_view(db)
+
+
+@app.post("/api/status/worker-errors/clear")
+def clear_worker_errors(actor=AdminOnly):
+    cleared_at = utcnow()
+    with transaction() as db:
+        result = db.execute(
+            update(Job)
+            .where(
+                Job.last_error.is_not(None),
+                Job.last_error_dismissed.is_(False),
+                (Job.last_error_at.is_(None)) | (Job.last_error_at <= cleared_at),
+            )
+            .values(last_error_dismissed=True)
+        )
+        if result.rowcount:
+            record_audit(db, actor, "worker.errors.clear", "worker-log", after={"cleared_entries": result.rowcount})
+        return {"cleared": result.rowcount}
 
 
 @app.get("/api/audit")
