@@ -35,7 +35,9 @@ make setup-ise
 make dev
 ```
 
-The setup asks for the ISE HTTPS hostname, direct connection IP if DNS is unavailable, API credentials, trusted PEM if required, and the NAS IPs allowed to count toward Wi-Fi quotas. It also asks for a local dashboard admin password when `admin` does not exist yet. It reads the ISE build and patch over HTTPS, creates the capture and contract files, saves the connection settings and credentials, and starts PostgreSQL and the syslog collector. The initial setup uses mock enforcement. Usage is imported every five minutes, with endpoint discovery on the worker interval.
+Connect a pilot device to the intended Wi-Fi network before running setup. Enter its Wi-Fi username when prompted. Setup reads the NAS address from that account's active sessions in ISE and saves it in the contract. If ISE lists multiple NAS addresses for the account, choose the intended Wi-Fi NAS entries from the list. Setup reuses a valid existing contract in the checkout.
+
+The setup asks for the ISE HTTPS hostname, direct connection IP if DNS is unavailable, API credentials, and a trusted PEM if required. It also asks for a local dashboard admin password when `admin` does not exist yet. It reads the ISE build and patch over HTTPS, creates the capture and contract files, saves the connection settings and credentials, and starts PostgreSQL and the syslog collector. The initial setup uses mock enforcement. Usage is imported every five minutes, with endpoint discovery on the worker interval.
 
 Use the syslog target printed by setup in ISE. By default it uses the local address that routes to ISE. For a dedicated logging interface, run setup with `env ISE_SYSLOG_BIND=<local-IP> make setup-ise`. The listener uses TCP port 5515. Configure the remote target, RADIUS Accounting category, firewall access, and NAS Interim-Updates on your network. Follow the [native capture guide](cachyos-rsyslog-ise.md#2-capture-native-cisco-ise-syslog).
 

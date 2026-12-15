@@ -10,6 +10,7 @@ from ipaddress import ip_address
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from urllib.parse import urlsplit
+from xml.etree.ElementTree import ParseError
 
 from dotenv import set_key
 from httpx import HTTPError, HTTPStatusError
@@ -28,7 +29,8 @@ from bandwidth.ise import (
     read_ise_credentials,
     write_ise_credentials,
 )
-from bandwidth.ise_anc import ANCISE, ANCContract, load_anc_contract
+from bandwidth.ise_anc import ANCISE, ANCContract, load_anc_contract, mac_address
+from bandwidth.ise_mnt import active_rows, nas_addresses
 
 ENV_FILE = Path(".env")
 CAPTURE_FILE = Path("data/rsyslog/ise-raw.jsonl")
@@ -82,6 +84,42 @@ def prepare_capture():
             raise ISEError(f"Expected a regular accounting capture file at {CAPTURE_FILE}") from None
 
 
+def discover_pilot_nas(client):
+    username = prompt("Active pilot Wi-Fi username")
+    if not username:
+        raise ISEError("Connect a pilot device to the intended Wi-Fi network and enter its username")
+    try:
+        addresses = {
+            address
+            for row in active_rows(client)
+            if row.findtext("user_name") == username and mac_address(row.findtext("calling_station_id"))
+            for address in nas_addresses(row)
+            if not address.is_unspecified
+        }
+    except HTTPStatusError as exc:
+        raise ISEError(f"Cisco ISE active session lookup returned HTTP {exc.response.status_code}. Check MnT access.") from None
+    except HTTPError as exc:
+        raise ISEError(f"Could not read Cisco ISE active sessions ({type(exc).__name__})") from None
+    except (ParseError, ValueError):
+        raise ISEError("Cisco ISE returned invalid active-session data") from None
+    if not addresses:
+        raise ISEError("Cisco ISE lists no active pilot session with a NAS address. Connect the pilot device and retry.")
+    if len(addresses) == 1:
+        return addresses
+
+    choices = sorted(addresses, key=lambda address: (address.version, int(address)))
+    print("Cisco ISE listed multiple NAS addresses for this pilot account.")
+    for number, address in enumerate(choices, start=1):
+        print(f"  {number}. {address}")
+    try:
+        selected = {int(number) for number in prompt("Choose the Wi-Fi NAS numbers (comma-separated)").split(",")}
+    except ValueError:
+        raise ISEError("Enter the numbers of the NAS addresses to use") from None
+    if any(not 1 <= number <= len(choices) for number in selected):
+        raise ISEError("Choose only NAS numbers shown in the list")
+    return {choices[number - 1] for number in selected}
+
+
 def reviewed_contract(connection, path):
     with connection.client() as client:
         if path.exists():
@@ -89,12 +127,7 @@ def reviewed_contract(connection, path):
             connection.check_cisco_version(client, contract.version, contract.patch)
             return None
         version, patch = connection.cisco_version(client)
-
-    names = prompt("RADIUS NAS IPs for this quota (comma-separated)")
-    try:
-        nas_ips = {ip_address(name.strip()) for name in names.split(",")}
-    except ValueError:
-        raise ISEError("Enter one or more valid RADIUS NAS IP addresses") from None
+        nas_ips = discover_pilot_nas(client)
     try:
         return ANCContract(
             version=version,
@@ -165,6 +198,7 @@ def configure():
         content = contract.model_dump_json(exclude_defaults=True, indent=2) + "\n"
         write_private_file(contract_path, content.encode())
         print(f"Detected Cisco ISE {contract.version} patch {contract.patch}.")
+        print(f"RADIUS NAS scope {', '.join(sorted(map(str, contract.nas_ips)))}")
     save_env({
         "ACCOUNTING_SOURCE": CISCO_ISE_ACCOUNTING,
         "ACCOUNTING_FILE": CAPTURE_FILE,
