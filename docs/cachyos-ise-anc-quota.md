@@ -54,9 +54,29 @@ cd "$HOME/Desktop/bandwidth-middleware"
    The pilot uses the **ERS Admin** and **MnT Admin** groups.
 2. Record the ISE HTTPS hostname shown on its certificate. If the middleware PC cannot resolve that name,
    have the appliance IP ready as a direct connection address. If ISE uses a private CA or a self-signed
-   certificate, have the trusted PEM file available on the middleware PC.
+   certificate, prepare the [trusted PEM file](#prepare-the-trusted-pem-file) on the middleware PC.
 3. Connect a pilot device to the intended Wi-Fi network. Use the exact, case-sensitive RADIUS username
    when setup asks for the pilot account.
+
+#### Prepare the trusted PEM file
+
+- **Existing working installation.** Copy the PEM referenced by `ISE_CA_BUNDLE` to the new PC if it still
+  verifies your ISE appliance. A local path such as `~/Downloads/ise-ca.pem` works.
+- **Self-signed ISE certificate.** In ISE, open **Administration → System → Certificates** and go to
+  **System Certificates**. On the node used for the API, select the certificate with **Admin** usage and
+  export the public certificate as PEM. Keep its private key on ISE.
+- **Private CA.** Obtain the trusted CA bundle in PEM format from your certificate administrator. If the
+  PC already trusts the issuer through its system trust store, press Enter at the **Trusted ISE PEM file** prompt.
+
+To inspect an exported Admin certificate, run this with its actual filename. Use a DNS name listed in the
+certificate as the ISE HTTPS hostname, even when setup connects through a direct IP.
+
+```sh
+openssl x509 -in "$HOME/Downloads/ise-admin.pem" -noout -subject -issuer -dates -ext subjectAltName
+```
+
+On a fresh installation, the setup wizard copies the supplied PEM into `data/ise-ca.pem` and saves the
+path as `ISE_CA_BUNDLE` in `.env`.
 
 ### 3. Run the guided setup
 
