@@ -2,6 +2,8 @@
 
 Complete the [CachyOS prerequisites](../README.md#set-up-on-cachyos), then run the commands from the repository root.
 
+For an automated fresh Cisco ISE 3.4 ANC installation, use [`make setup-ise`](cachyos-ise-anc-quota.md#fresh-middleware-setup). The steps below describe manual deployment and capture diagnostics.
+
 | Test | What to edit manually | What success looks like |
 | --- | --- | --- |
 | **1. Local mock test** | Edit four settings in `.env`. Use your checkout path and pilot database. | Sample usage flows through rsyslog on TCP **5514** and triggers **MOCK · confirmed**. |

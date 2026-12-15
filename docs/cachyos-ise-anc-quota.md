@@ -26,7 +26,24 @@ middleware, including MACs that are offline. The regular ISE authorization polic
 [Cisco ERS API reference](https://developer.cisco.com/docs/identity-services-engine/v1/ers-open-api-ers-open-api/)
 · [Cisco SDK ANC endpoint operations](https://github.com/CiscoISE/ciscoisesdk/blob/main/ciscoisesdk/api/v3_3_patch_1/anc_endpoint.py)
 
-## Configure and preflight the middleware
+## Fresh middleware setup
+
+After installing the [CachyOS prerequisites](../README.md#set-up-on-cachyos), run these from a fresh checkout.
+
+```sh
+make setup-ise
+make dev
+```
+
+The setup asks for the ISE HTTPS hostname, direct connection IP if DNS is unavailable, API credentials, trusted PEM if required, and the NAS IPs allowed to count toward Wi-Fi quotas. It also asks for a local dashboard admin password when `admin` does not exist yet. It reads the ISE build and patch over HTTPS, creates the capture and contract files, saves the connection settings and credentials, and starts PostgreSQL and the syslog collector. The initial setup uses mock enforcement. Usage is imported every five minutes, with endpoint discovery on the worker interval.
+
+Use the syslog target printed by setup in ISE. By default it uses the local address that routes to ISE. For a dedicated logging interface, run setup with `env ISE_SYSLOG_BIND=<local-IP> make setup-ise`. The listener uses TCP port 5515. Configure the remote target, RADIUS Accounting category, firewall access, and NAS Interim-Updates on your network. Follow the [native capture guide](cachyos-rsyslog-ise.md#2-capture-native-cisco-ise-syslog).
+
+The generated contract uses `operation-additional-data`. If your appliance documents `ErsAncEndpoint`, start setup with `env ISE_ANC_REQUEST_FORMAT=ers-anc-endpoint make setup-ise`. Startup with `make dev` reuses the saved setup and starts the collector.
+
+After validating capture and the pilot policy, run `make ise-live` with a connected pilot user and restart the middleware with `make dev`. The command saves live mode after a read-only preflight passes.
+
+## Manual configuration and preflight
 
 Copy [the ANC contract template](../integrations/ise.anc.contract.example.json) to `data/ise-anc.json`.
 Set the ISE build and patch, the Huawei NAS addresses, and the request format. Define bandwidth rates in

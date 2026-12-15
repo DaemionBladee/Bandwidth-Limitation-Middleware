@@ -1,7 +1,9 @@
 """Deployment-specific ISE integration. An HTTP acknowledgement is never confirmation."""
 
+import getpass
 import json
 import ssl
+import sys
 from ipaddress import ip_address
 from pathlib import Path
 from typing import Literal, Protocol
@@ -10,7 +12,7 @@ from urllib.parse import quote, urlsplit
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from bandwidth.config import CISCO_ISE_ANC, settings
+from bandwidth.config import CISCO_ISE_ANC, settings, write_private_file
 from bandwidth.models import MockISEState
 
 ERS_JSON_HEADERS = {"Accept": "application/json", "Content-Type": "application/json"}
@@ -33,6 +35,28 @@ def read_ise_credentials(path):
         raise ISEError("Save ISE credentials with ise-credentials or set ISE_USERNAME and ISE_PASSWORD") from None
     except (OSError, ValueError, KeyError, TypeError):
         raise ISEError("Could not read saved ISE credentials") from None
+
+
+def prompt_ise_credentials(username=None):
+    if not sys.stdin.isatty() or not sys.stderr.isatty():
+        raise ISEError("Use an interactive terminal to enter the ISE API credentials")
+    username = username or input("ISE API username: ").strip()
+    if not username.strip() or ":" in username:
+        raise ISEError("Enter a valid ISE API username")
+    password = getpass.getpass("ISE API password: ")
+    if not password:
+        raise ISEError("Enter the ISE API password")
+    return username, password
+
+
+def write_ise_credentials(path, username, password, *, replace=False):
+    try:
+        content = json.dumps({"username": username, "password": password}) + "\n"
+        write_private_file(Path(path), content.encode(), replace=replace)
+    except FileExistsError:
+        raise ISEError("ISE credentials already exist. Use --replace to update them.") from None
+    except OSError:
+        raise ISEError("Could not save ISE credentials") from None
 
 
 class ISEAdapter(Protocol):
@@ -169,7 +193,7 @@ class ISEConnection:
         if (
             parsed.scheme != "https"
             or not parsed.hostname
-            or parsed.username
+            or parsed.username is not None
             or parsed.query
             or parsed.fragment
             or parsed.path not in ("", "/")
@@ -205,12 +229,15 @@ class ISEConnection:
             transport=transport,
         )
 
-    def check_cisco_version(self, client, version, patch):
+    def cisco_version(self, client):
         response = client.get("/ers/config/op/systemconfig/iseversion", headers=ERS_JSON_HEADERS)
         response.raise_for_status()
         result = response.json()["OperationResult"]["resultValue"]
         values = {row["name"].strip().casefold(): str(row["value"]).strip() for row in result}
-        if values.get("version") != version or values.get("patch information") != str(patch):
+        return values.get("version"), values.get("patch information")
+
+    def check_cisco_version(self, client, version, patch):
+        if self.cisco_version(client) != (version, str(patch)):
             raise ISEError("Cisco ISE version or patch differs from the deployment contract")
 
 

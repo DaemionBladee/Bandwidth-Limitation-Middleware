@@ -1,11 +1,8 @@
 import argparse
 import getpass
-import json
 import os
 import re
-import sys
 from pathlib import Path
-from tempfile import NamedTemporaryFile
 
 from dotenv import load_dotenv
 from sqlalchemy import select
@@ -16,7 +13,13 @@ from bandwidth.config import CISCO_ISE_ANC, settings
 from bandwidth.db import transaction, utcnow
 from bandwidth.defaults import register
 from bandwidth.engine import assign
-from bandwidth.ise import ISEError, live_ise_adapter, read_ise_credentials
+from bandwidth.ise import (
+    ISEError,
+    live_ise_adapter,
+    prompt_ise_credentials,
+    read_ise_credentials,
+    write_ise_credentials,
+)
 from bandwidth.models import Admin, Audit, Policy, PolicyVersion
 from bandwidth.schemas import PolicySpec
 
@@ -97,34 +100,8 @@ def save_ise_credentials(username=None, replace=False):
             raise ISEError("Use --replace to change the saved ISE API account")
         print("Using the saved ISE API credentials.")
         return
-    if not sys.stdin.isatty() or not sys.stderr.isatty():
-        raise ISEError("Run ise-credentials once in an interactive terminal to save the ISE password")
-
-    username = username or config.ise_username or input("ISE API username: ").strip()
-    if not username.strip() or ":" in username:
-        raise ISEError("Enter a valid ISE API username")
-    password = getpass.getpass("ISE API password: ")
-    if not password:
-        raise ISEError("Enter the ISE API password")
-
-    temp_path = None
-    try:
-        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        with NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as temp:
-            temp_path = Path(temp.name)
-            json.dump({"username": username, "password": password}, temp)
-            temp.write("\n")
-        if replace:
-            os.replace(temp_path, path)
-        else:
-            os.link(temp_path, path)
-    except FileExistsError:
-        raise ISEError("ISE credentials already exist. Use --replace to update them.") from None
-    except OSError:
-        raise ISEError("Could not save ISE credentials") from None
-    finally:
-        if temp_path:
-            temp_path.unlink(missing_ok=True)
+    username, password = prompt_ise_credentials(username or config.ise_username)
+    write_ise_credentials(path, username, password, replace=replace)
     print("ISE API credentials saved for reuse.")
 
 

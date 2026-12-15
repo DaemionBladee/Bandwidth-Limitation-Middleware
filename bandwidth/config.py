@@ -1,4 +1,6 @@
 from functools import lru_cache
+from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -29,6 +31,8 @@ class Settings(BaseSettings):
     ise_ca_bundle: str = ""
     ise_contract_file: str = ""
     ise_timeout_seconds: float = Field(default=5, gt=0, le=30)
+    ise_manage_syslog: bool = False
+    ise_syslog_bind: str = ""
     worker_interval_seconds: int = Field(default=5, ge=1, le=3600)
     enforcement_max_attempts: int = Field(default=5, ge=1, le=10)
 
@@ -46,3 +50,19 @@ class Settings(BaseSettings):
 @lru_cache
 def settings() -> Settings:
     return Settings()
+
+
+def write_private_file(path: Path, content: bytes, *, replace: bool = False):
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    temp_path = None
+    try:
+        with NamedTemporaryFile(dir=path.parent, delete=False) as stream:
+            temp_path = Path(stream.name)
+            stream.write(content)
+        if replace:
+            temp_path.replace(path)
+        else:
+            path.hardlink_to(temp_path)
+    finally:
+        if temp_path is not None:
+            temp_path.unlink(missing_ok=True)

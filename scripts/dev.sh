@@ -4,6 +4,7 @@ cd "$(dirname "$0")/.."
 make install
 make db
 make migrate
+.venv/bin/python -m bandwidth.ise_setup start-collector
 
 .venv/bin/uvicorn bandwidth.api:app --host 127.0.0.1 --port "${PORT:-8000}" &
 api_pid=$!

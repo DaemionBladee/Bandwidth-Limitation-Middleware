@@ -1,9 +1,9 @@
 RUN := uv run --locked --python 3.12
 
-.PHONY: install db migrate bootstrap demo api worker dev check
+.PHONY: install db migrate bootstrap demo api worker dev check setup-ise ise-capture ise-live
 
 install:
-	test -e .env || cp -n .env.example .env
+	test -e .env || (umask 077 && cp -n .env.example .env)
 	uv sync --locked --python 3.12
 
 db:
@@ -29,3 +29,16 @@ dev:
 
 check:
 	$(RUN) alembic check
+
+setup-ise: install
+	$(RUN) python -m bandwidth.ise_setup configure
+	$(MAKE) db
+	$(MAKE) migrate
+	$(MAKE) bootstrap
+	$(MAKE) ise-capture
+
+ise-capture:
+	$(RUN) python -m bandwidth.ise_setup start-collector
+
+ise-live: install
+	$(RUN) python -m bandwidth.ise_setup enable-live

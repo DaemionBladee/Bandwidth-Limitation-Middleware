@@ -39,13 +39,17 @@ Open [the dashboard](http://127.0.0.1:8000/) and sign in as `admin`. The [health
 
 ## Cisco ISE and rsyslog
 
-The [CachyOS accounting guide](docs/cachyos-rsyslog-ise.md) covers the TCP collectors and native ISE log capture. The [ANC quota pilot](docs/cachyos-ise-anc-quota.md) covers live Cisco ISE speed enforcement.
+For a fresh Cisco ISE 3.4 installation, run `make setup-ise` after installing the CachyOS prerequisites. It prepares the capture, ISE connection, database, and local admin account. Start the middleware with `make dev`.
+
+Follow the [ANC quota pilot](docs/cachyos-ise-anc-quota.md) for the ISE settings and the `make ise-live` preflight. The [CachyOS accounting guide](docs/cachyos-rsyslog-ise.md) covers manual deployments and capture rotation.
 
 ## Daily development
 
 | Command | Use |
 | --- | --- |
 | `make install` | Prepare the local configuration and Python dependencies. |
+| `make setup-ise` | Configure a fresh Cisco ISE 3.4 installation and start its accounting collector. |
+| `make ise-live` | Run the Cisco ISE preflight for an active pilot user and enable live ANC. |
 | `make dev` | Start PostgreSQL, apply migrations, and run the API and worker. |
 | `make check` | Check the running database schema against the SQLAlchemy models. |
 | `docker compose stop db` | Stop PostgreSQL and retain its data. |
