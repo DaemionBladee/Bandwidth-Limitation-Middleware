@@ -39,9 +39,9 @@ Open [the dashboard](http://127.0.0.1:8000/) and sign in as `admin`. The [health
 
 ## Cisco ISE and rsyslog
 
-For a fresh Cisco ISE 3.4 installation, run `make setup-ise` after installing the CachyOS prerequisites. It prepares the capture, ISE connection, database, and local admin account. Start the middleware with `make dev`.
+The [step-by-step Cisco ISE 3.4 setup guide](docs/cachyos-ise-anc-quota.md#fresh-middleware-setup) covers a fresh CachyOS install, the guided setup prompts, ISE logging, and the first live ANC test.
 
-Follow the [ANC quota pilot](docs/cachyos-ise-anc-quota.md) for the ISE settings and the `make ise-live` preflight. The [CachyOS accounting guide](docs/cachyos-rsyslog-ise.md) covers manual deployments and capture rotation.
+The [CachyOS accounting guide](docs/cachyos-rsyslog-ise.md) covers manual deployments and capture rotation.
 
 ## Daily development
 

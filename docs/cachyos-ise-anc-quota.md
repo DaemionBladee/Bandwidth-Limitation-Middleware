@@ -28,22 +28,130 @@ middleware, including MACs that are offline. The regular ISE authorization polic
 
 ## Fresh middleware setup
 
-After installing the [CachyOS prerequisites](../README.md#set-up-on-cachyos), run these from a fresh checkout.
+### 1. Install the tools and clone the repository
+
+```sh
+sudo pacman -Syu --needed git docker docker-compose make uv
+sudo systemctl enable --now docker.service
+sudo usermod -aG docker "$USER"
+```
+
+Sign out and back in so your account can use Docker. On a fresh CachyOS PC, run the following commands.
+
+```sh
+docker info
+docker compose version
+mkdir -p "$HOME/Desktop"
+git clone --branch Middleware --single-branch \
+  https://github.com/DaemionBladee/Bandwidth-Limitation-Middleware.git \
+  "$HOME/Desktop/bandwidth-middleware"
+cd "$HOME/Desktop/bandwidth-middleware"
+```
+
+### 2. Prepare ISE access and connect a pilot device
+
+1. Enable ERS on the ISE appliance. Use an API account with ERS Admin and access to MnT ActiveList.
+   The pilot uses the **ERS Admin** and **MnT Admin** groups.
+2. Record the ISE HTTPS hostname shown on its certificate. If the middleware PC cannot resolve that name,
+   have the appliance IP ready as a direct connection address. If ISE uses a private CA or a self-signed
+   certificate, have the trusted PEM file available on the middleware PC.
+3. Connect a pilot device to the intended Wi-Fi network. Use the exact, case-sensitive RADIUS username
+   when setup asks for the pilot account.
+
+### 3. Run the guided setup
 
 ```sh
 make setup-ise
+```
+
+| Prompt | What to enter |
+| --- | --- |
+| ISE HTTPS hostname or origin | The certificate hostname, such as `ise.example.com`. |
+| ISE connection IP | The appliance IP, such as `192.0.2.10`, if DNS is unavailable. Press Enter to use DNS. |
+| Trusted ISE PEM file | The path to your trusted PEM file. Press Enter if the system already trusts the certificate. |
+| ISE API username and password | The API account from step 2. The terminal hides the password as you type. |
+| Active pilot Wi-Fi username | The username of the connected device. If ISE lists multiple NAS addresses for that account, select the entries for the intended Wi-Fi network. |
+| New admin password | A password of at least 12 characters for the local `admin` account. This prompt appears when the account needs to be created. |
+
+Setup reads the ISE build, patch, and pilot NAS from ISE. It writes `.env`, the ANC contract at
+`data/ise-anc.json`, and the capture at `data/rsyslog/ise-raw.jsonl`. It saves the API credentials privately
+and starts PostgreSQL and the collector. The initial configuration uses mock enforcement.
+
+Setup uses the local address that routes to ISE for the collector. To use a dedicated logging interface,
+pass its local address when running setup, for example `env ISE_SYSLOG_BIND=192.0.2.20 make setup-ise`.
+The generated contract uses `operation-additional-data`. If your appliance documents `ErsAncEndpoint`,
+use `env ISE_ANC_REQUEST_FORMAT=ers-anc-endpoint make setup-ise`.
+
+### 4. Point ISE at the accounting collector
+
+1. In ISE, open **Administration → System → Logging → Remote Logging Targets**. Add the middleware PC address printed by setup as a TCP target on port **5515**.
+2. Under **Logging Categories**, send **RADIUS Accounting** to that target. Permit traffic on TCP 5515 from the ISE nodes that send the records.
+3. On the NAS, enable periodic RADIUS Interim-Updates. Generate traffic on the pilot device and check that the capture count increases as ISE sends accounting records.
+
+   ```sh
+   wc -l data/rsyslog/ise-raw.jsonl
+   ```
+
+### 5. Start the dashboard and verify accounting
+
+```sh
 make dev
 ```
 
-Connect a pilot device to the intended Wi-Fi network before running setup. Enter its Wi-Fi username when prompted. Setup reads the NAS address from that account's active sessions in ISE and saves it in the contract. If ISE lists multiple NAS addresses for the account, choose the intended Wi-Fi NAS entries from the list. Setup reuses a valid existing contract in the checkout.
+Sign in as `admin`, then check **Endpoints** for the pilot device and **Subscribers** for its Wi-Fi account.
+**Overview → Accounting input** shows the last read and the five-minute accounting interval. The worker
+discovers endpoints on its shorter worker interval. [Local dashboard](http://127.0.0.1:8000/)
 
-The setup asks for the ISE HTTPS hostname, direct connection IP if DNS is unavailable, API credentials, and a trusted PEM if required. It also asks for a local dashboard admin password when `admin` does not exist yet. It reads the ISE build and patch over HTTPS, creates the capture and contract files, saves the connection settings and credentials, and starts PostgreSQL and the syslog collector. The initial setup uses mock enforcement. Usage is imported every five minutes, with endpoint discovery on the worker interval.
+In a second terminal, check worker readiness after the first accounting read.
 
-Use the syslog target printed by setup in ISE. By default it uses the local address that routes to ISE. For a dedicated logging interface, run setup with `env ISE_SYSLOG_BIND=<local-IP> make setup-ise`. The listener uses TCP port 5515. Configure the remote target, RADIUS Accounting category, firewall access, and NAS Interim-Updates on your network. Follow the [native capture guide](cachyos-rsyslog-ise.md#2-capture-native-cisco-ise-syslog).
+```sh
+curl -fsS http://127.0.0.1:8000/ready
+```
 
-The generated contract uses `operation-additional-data`. If your appliance documents `ErsAncEndpoint`, start setup with `env ISE_ANC_REQUEST_FORMAT=ers-anc-endpoint make setup-ise`. Startup with `make dev` reuses the saved setup and starts the collector.
+### 6. Create the pilot quota plan
 
-After validating capture and the pilot policy, run `make ise-live` with a connected pilot user and restart the middleware with `make dev`. The command saves live mode after a read-only preflight passes.
+1. Verify the dedicated ANC policy and the bandwidth profile it selects on the NAS. Clear any manual pilot
+   assignment before preflight. [Prepare and test ISE](#prepare-and-test-ise)
+2. Open **Policy library → New quota plan**. Select the existing ISE ANC policy and enter the allowance.
+   For example, `0.05` GB gives the pilot a 50 MB allowance. For a daily pilot plan, choose **Daily**, set
+   the policy timezone and local reset time, then save.
+3. Under **Subscribers**, open the pilot account and select **Assign policy**. Choose the pilot plan.
+   Leave the default plan unset while testing this one account.
+
+### 7. Enable and verify live enforcement
+
+Press Ctrl+C in the `make dev` terminal, then run the following from the same checkout.
+
+```sh
+make ise-live && make dev
+```
+
+Enter the active pilot username. Preflight uses read-only requests to verify the appliance, ANC inventory,
+and pilot session. The command saves live mode after preflight passes.
+
+Generate pilot traffic and verify the assignment at the quota threshold, including a new device joining
+the same account and policy removal at reset. After verifying the pilot, select **Use as default** in the
+policy library if you want automatic enrollment. [Test the threshold, late join, and reset](#test-the-threshold-late-join-and-reset)
+
+### 8. Start again after a reboot
+
+```sh
+cd "$HOME/Desktop/bandwidth-middleware"
+sudo systemctl start docker && make dev
+```
+
+`make dev` starts PostgreSQL, applies migrations, starts the collector configured by setup, and runs the API and worker in the terminal.
+
+### Troubleshoot setup
+
+| Symptom | Check |
+| --- | --- |
+| ISE connection failure | Verify the HTTPS hostname, optional direct IP, and trusted PEM. |
+| ISE returns HTTP 401 or 403 | Confirm the API credentials and ERS or MnT access for the step that failed. |
+| Setup finds no active pilot NAS | Reconnect the pilot device and confirm the exact username and active session in ISE. |
+| The capture file stays empty | Check the ISE logging target, the RADIUS Accounting category, TCP 5515, and NAS Interim-Updates. |
+| Capture grows but the pilot stays missing | Check **Overview → Accounting input** for errors or out-of-scope records. |
+| Preflight finds an existing assignment | Clear the manual ANC assignment from the pilot device in ISE and rerun preflight. |
 
 ## Manual configuration and preflight
 
@@ -98,11 +206,10 @@ the saved plan to enroll unassigned subscribers automatically. For plans using o
 
 ## Test the threshold, late join, and reset
 
-1. In the pilot database, assign one username a small quota and select a reset schedule. Keep the
-   default plan unset while testing with a capture containing other users. Apply the database migrations
-   with `make dev`.
-2. Set `ISE_MODE=live`, restart, and generate enough combined usage across two devices with the same
-   username. Wait for the next usage import. Verify the assignment of both MACs in ISE and measure rates.
+1. With live mode enabled after preflight, assign one pilot username a small quota and select a reset schedule.
+   Keep the default plan unset while testing with a capture containing other users.
+2. Generate enough combined usage across two devices with the same username. Wait for the next usage
+   import. Verify the assignment of both MACs in ISE and measure rates.
 3. Join another device to the limited username. Once ISE reports its active session, verify its ANC
    assignment and speed. This check runs from the faster endpoint feed without a new quota calculation.
 4. Disconnect one of the pilot devices and wait for the scheduled reset. Confirm that ISE clears all
