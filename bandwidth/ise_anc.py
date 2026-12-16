@@ -57,6 +57,17 @@ class ANCContract(BaseModel):
         return self
 
 
+def usable_nas(address):
+    if address.version == 6 and (address.scope_id or address.ipv4_mapped):
+        return False
+    return not (
+        address.is_unspecified
+        or address.is_multicast
+        or address.is_loopback
+        or str(address) == "255.255.255.255"
+    )
+
+
 def load_anc_contract(path):
     try:
         return ANCContract.model_validate_json(Path(path).read_text())
@@ -250,7 +261,9 @@ class ANCISE(ISEConnection):
                 origin=self.origin, mac=mac, username=username, policy_name=policy
             ))
 
-    def preflight(self, username):
+    def preflight(self, username=None):
+        if not all(map(usable_nas, self.contract.nas_ips)):
+            raise ISEError("ISE preflight requires valid Wi-Fi NAS addresses in the ANC contract")
         stage = "reading the ERS version"
         try:
             with self.client() as client:
@@ -262,11 +275,15 @@ class ANCISE(ISEConnection):
                 if not policies and not self.policy_catalog(client):
                     raise ISEError("ISE preflight found no compatible ANC policies")
                 stage = "reading MnT active sessions"
-                active, owners = self.enrolled_devices(client, username)
-                if not active:
-                    raise ISEError("ISE preflight requires an active pilot device on a configured NAS")
-                if any(owners[mac] != {username} for mac in active):
-                    raise ISEError("ISE preflight found a pilot MAC shared by different usernames")
+                active = set()
+                if username is None:
+                    active_rows(client)
+                else:
+                    active, owners = self.enrolled_devices(client, username)
+                    if not active:
+                        raise ISEError("ISE preflight requires an active pilot device on a configured NAS")
+                    if any(owners[mac] != {username} for mac in active):
+                        raise ISEError("ISE preflight found a pilot MAC shared by different usernames")
                 stage = "reading ANC endpoint assignments"
                 assigned = self.assignments(client)
                 if active & assigned.keys():

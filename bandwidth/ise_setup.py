@@ -29,7 +29,13 @@ from bandwidth.ise import (
     read_ise_credentials,
     write_ise_credentials,
 )
-from bandwidth.ise_anc import ANCISE, ANCContract, load_anc_contract, mac_address
+from bandwidth.ise_anc import (
+    ANCISE,
+    ANCContract,
+    load_anc_contract,
+    mac_address,
+    usable_nas,
+)
 from bandwidth.ise_mnt import active_rows, nas_addresses
 
 ENV_FILE = Path(".env")
@@ -84,50 +90,100 @@ def prepare_capture():
             raise ISEError(f"Expected a regular accounting capture file at {CAPTURE_FILE}") from None
 
 
-def discover_pilot_nas(client):
-    username = prompt("Active pilot Wi-Fi username")
-    if not username:
-        raise ISEError("Connect a pilot device to the intended Wi-Fi network and enter its username")
+def session_nas(rows, username=None):
+    addresses = set()
+    for row in rows:
+        if username is not None and row.findtext("user_name") != username:
+            continue
+        if not mac_address(row.findtext("calling_station_id")):
+            continue
+        try:
+            addresses.update(address for address in nas_addresses(row) if usable_nas(address))
+        except ValueError:
+            # A malformed NAS field on an unrelated session must not block setup.
+            continue
+    return sorted(addresses, key=lambda address: (address.version, int(address)))
+
+
+def manual_nas():
+    value = prompt("Wi-Fi NAS IP addresses (comma-separated)")
     try:
-        addresses = {
-            address
-            for row in active_rows(client)
-            if row.findtext("user_name") == username and mac_address(row.findtext("calling_station_id"))
-            for address in nas_addresses(row)
-            if not address.is_unspecified
-        }
+        addresses = {ip_address(part.strip()) for part in value.split(",")}
+    except ValueError:
+        raise ISEError("Enter valid IPv4 or IPv6 NAS addresses separated by commas") from None
+    if not all(map(usable_nas, addresses)):
+        raise ISEError("Enter unicast Wi-Fi NAS addresses")
+    return addresses
+
+
+def nas_prompt(choices):
+    if not choices:
+        return "No active NAS found. Enter manual or later"
+    if len(choices) == 1:
+        return f"Use {choices[0]} as the Wi-Fi NAS? Enter yes, manual, pilot or later"
+    print("Active NAS addresses may include wired networks. Choose only Wi-Fi controllers.")
+    for number, address in enumerate(choices, start=1):
+        print(f"  {number}. {address}")
+    return "Enter Wi-Fi NAS numbers (comma-separated), manual, pilot or later"
+
+
+def selected_nas(choices, answer):
+    if answer == "manual":
+        return manual_nas()
+    if len(choices) == 1 and answer in ("y", "yes"):
+        return set(choices)
+    if len(choices) < 2:
+        raise ISEError("No NAS confirmed. Choose one of the listed options.")
+    try:
+        selected = {int(number) for number in answer.split(",")}
+    except ValueError:
+        raise ISEError("Enter the NAS numbers, manual, pilot or later") from None
+    if any(not 1 <= number <= len(choices) for number in selected):
+        raise ISEError("Choose only NAS numbers shown in the list")
+    return {choices[number - 1] for number in selected}
+
+
+def discover_nas(client):
+    try:
+        rows = active_rows(client)
     except HTTPStatusError as exc:
         raise ISEError(f"Cisco ISE active session lookup returned HTTP {exc.response.status_code}. Check MnT access.") from None
     except HTTPError as exc:
         raise ISEError(f"Could not read Cisco ISE active sessions ({type(exc).__name__})") from None
     except (ParseError, ValueError):
         raise ISEError("Cisco ISE returned invalid active-session data") from None
-    if not addresses:
-        raise ISEError("Cisco ISE lists no active pilot session with a NAS address. Connect the pilot device and retry.")
-    if len(addresses) == 1:
-        return addresses
 
-    choices = sorted(addresses, key=lambda address: (address.version, int(address)))
-    print("Cisco ISE listed multiple NAS addresses for this pilot account.")
-    for number, address in enumerate(choices, start=1):
-        print(f"  {number}. {address}")
-    try:
-        selected = {int(number) for number in prompt("Choose the Wi-Fi NAS numbers (comma-separated)").split(",")}
-    except ValueError:
-        raise ISEError("Enter the numbers of the NAS addresses to use") from None
-    if any(not 1 <= number <= len(choices) for number in selected):
-        raise ISEError("Choose only NAS numbers shown in the list")
-    return {choices[number - 1] for number in selected}
-
-
-def reviewed_contract(connection, path):
-    with connection.client() as client:
-        if path.exists():
-            contract = load_anc_contract(path)
-            connection.check_cisco_version(client, contract.version, contract.patch)
+    choices = session_nas(rows)
+    print("Type manual to enter controller IPs or later to defer NAS selection.")
+    if choices:
+        print("Type pilot to filter the list by an active Wi-Fi username.")
+    while True:
+        answer = prompt(nas_prompt(choices)).lower()
+        if answer == "later":
             return None
+        if answer == "pilot" and choices:
+            username = prompt("Active pilot Wi-Fi username")
+            if not username:
+                raise ISEError("Enter the exact pilot username to filter active sessions")
+            choices = session_nas(rows, username)
+            if not choices:
+                raise ISEError("No active pilot session with a NAS address. Check the username and retry.")
+            continue
+        try:
+            return selected_nas(choices, answer)
+        except ISEError as exc:
+            print(exc)
+
+
+def reviewed_contract(connection, existing):
+    with connection.client() as client:
+        if existing is not None:
+            connection.check_cisco_version(client, existing.version, existing.patch)
+            return existing
         version, patch = connection.cisco_version(client)
-        nas_ips = discover_pilot_nas(client)
+        nas_ips = discover_nas(client)
+        if nas_ips is None:
+            return None
     try:
         return ANCContract(
             version=version,
@@ -177,14 +233,8 @@ def configure():
         "ise_username": username,
         "ise_password": password,
     }))
-    contract = reviewed_contract(connection, contract_path)
-    local_ip = config.ise_syslog_bind or route_address(origin, connect_ip) or prompt("Local IP for the ISE syslog listener")
-    try:
-        local_ip = str(ip_address(local_ip))
-    except ValueError:
-        raise ISEError("Enter a valid local IP address for the ISE syslog listener") from None
-
-    prepare_capture()
+    existing = load_anc_contract(contract_path) if contract_path.exists() else None
+    contract = reviewed_contract(connection, existing)
     ca_bundle = str(ca_source) if ca_source is not None else ""
     if ca_source is not None and bundle != str(CA_FILE) and not config.ise_ca_bundle:
         if not CA_FILE.exists():
@@ -194,22 +244,38 @@ def configure():
         ca_bundle = str(CA_FILE)
     if save_credentials:
         write_ise_credentials(credentials, username, password)
-    if contract is not None:
-        content = contract.model_dump_json(exclude_defaults=True, indent=2) + "\n"
-        write_private_file(contract_path, content.encode())
-        print(f"Detected Cisco ISE {contract.version} patch {contract.patch}.")
-        print(f"RADIUS NAS scope {', '.join(sorted(map(str, contract.nas_ips)))}")
-    save_env({
-        "ACCOUNTING_SOURCE": CISCO_ISE_ACCOUNTING,
-        "ACCOUNTING_FILE": CAPTURE_FILE,
-        "ACCOUNTING_POLL_INTERVAL_SECONDS": config.accounting_poll_interval_seconds or 300,
-        "ISE_MODE": "mock",
-        "ISE_LIVE_ADAPTER": CISCO_ISE_ANC,
+    connection_settings = {
         "ISE_BASE_URL": origin,
         "ISE_CONNECT_IP": connect_ip,
         "ISE_CA_BUNDLE": ca_bundle,
         "ISE_CONTRACT_FILE": contract_path,
         "ISE_CREDENTIALS_FILE": credentials,
+    }
+    if contract is None:
+        save_env(connection_settings)
+        print("NAS selection deferred. Accounting and enforcement remain in mock mode.")
+        print("Run make setup-ise again to select Wi-Fi NAS addresses and start the collector.")
+        return
+
+    local_ip = config.ise_syslog_bind or route_address(origin, connect_ip) or prompt("Local IP for the ISE syslog listener")
+    try:
+        local_ip = str(ip_address(local_ip))
+    except ValueError:
+        raise ISEError("Enter a valid local IP address for the ISE syslog listener") from None
+
+    prepare_capture()
+    if existing is None:
+        content = contract.model_dump_json(exclude_defaults=True, indent=2) + "\n"
+        write_private_file(contract_path, content.encode())
+    print(f"Detected Cisco ISE {contract.version} patch {contract.patch}.")
+    print(f"RADIUS NAS scope {', '.join(sorted(map(str, contract.nas_ips)))}")
+    save_env({
+        **connection_settings,
+        "ACCOUNTING_SOURCE": CISCO_ISE_ACCOUNTING,
+        "ACCOUNTING_FILE": CAPTURE_FILE,
+        "ACCOUNTING_POLL_INTERVAL_SECONDS": config.accounting_poll_interval_seconds or 300,
+        "ISE_MODE": "mock",
+        "ISE_LIVE_ADAPTER": CISCO_ISE_ANC,
         "ISE_SYSLOG_BIND": local_ip,
         "ISE_MANAGE_SYSLOG": "true",
     })
@@ -244,14 +310,15 @@ def start_collector():
 def enable_live():
     config = settings()
     if config.ise_live_adapter != CISCO_ISE_ANC or config.accounting_source != CISCO_ISE_ACCOUNTING:
-        raise ISEError("Configure Cisco ISE accounting and ANC before enabling live enforcement")
+        raise ISEError("Run make setup-ise and select Wi-Fi NAS addresses before enabling live enforcement")
     if config.ise_mode == "live":
         print("Live ANC enforcement is already configured.")
         return
-    username = prompt("Active pilot Wi-Fi username")
-    if not username:
-        raise ISEError("Enter an active pilot Wi-Fi username for preflight")
-    ANCISE(config).preflight(username)
+    adapter = ANCISE(config)
+    print("Configured Wi-Fi NAS addresses:", ", ".join(sorted(map(str, adapter.contract.nas_ips))))
+    print("Live enforcement will be enabled if preflight passes.")
+    username = prompt("Optional pilot Wi-Fi username (Enter for API checks only)")
+    adapter.preflight(username or None)
     save_env({"ISE_MODE": "live"})
     print("ISE preflight passed. Start or restart the middleware with make dev.")
 

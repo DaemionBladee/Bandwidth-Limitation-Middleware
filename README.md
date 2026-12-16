@@ -48,8 +48,8 @@ The [CachyOS accounting guide](docs/cachyos-rsyslog-ise.md) covers manual deploy
 | Command | Use |
 | --- | --- |
 | `make install` | Prepare the local configuration and Python dependencies. |
-| `make setup-ise` | Configure a fresh Cisco ISE 3.4 installation and start its accounting collector. |
-| `make ise-live` | Run the Cisco ISE preflight for an active pilot user and enable live ANC. |
+| `make setup-ise` | Discover Wi-Fi NAS addresses, confirm the controllers to manage and start accounting. |
+| `make ise-live` | Check Cisco ISE API access and enable live ANC. A pilot username is optional. |
 | `make dev` | Start PostgreSQL, apply migrations, and run the API and worker. |
 | `make check` | Check the running database schema against the SQLAlchemy models. |
 | `docker compose stop db` | Stop PostgreSQL and retain its data. |

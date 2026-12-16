@@ -48,15 +48,16 @@ git clone --branch Middleware --single-branch \
 cd "$HOME/Desktop/bandwidth-middleware"
 ```
 
-### 2. Prepare ISE access and connect a pilot device
+### 2. Prepare ISE access
 
 1. Enable ERS on the ISE appliance. Use an API account with ERS Admin and access to MnT ActiveList.
    The pilot uses the **ERS Admin** and **MnT Admin** groups.
 2. Record the ISE HTTPS hostname shown on its certificate. If the middleware PC cannot resolve that name,
    have the appliance IP ready as a direct connection address. If ISE uses a private CA or a self-signed
    certificate, prepare the [trusted PEM file](#prepare-the-trusted-pem-file) on the middleware PC.
-3. Connect a pilot device to the intended Wi-Fi network. Use the exact, case-sensitive RADIUS username
-   when setup asks for the pilot account.
+3. Identify the RADIUS network access servers (NAS) for the Wi-Fi networks you manage. Setup can discover
+   their addresses from active ISE sessions. If no devices are connected, you can enter the controller
+   addresses yourself or finish NAS selection later. A pilot Wi-Fi username is optional.
 
 #### Prepare the trusted PEM file
 
@@ -90,10 +91,29 @@ make setup-ise
 | ISE connection IP | The appliance IP, such as `192.0.2.10`, if DNS is unavailable. Press Enter to use DNS. |
 | Trusted ISE PEM file | The path to your trusted PEM file. Press Enter if the system already trusts the certificate. |
 | ISE API username and password | The API account from step 2. The terminal hides the password as you type. |
-| Active pilot Wi-Fi username | The username of the connected device. If ISE lists multiple NAS addresses for that account, select the entries for the intended Wi-Fi network. |
+| Wi-Fi NAS selection | Confirm the detected controller or select the entries for your Wi-Fi network as described below. |
 | New admin password | A password of at least 12 characters for the local `admin` account. This prompt appears when the account needs to be created. |
 
-Setup reads the ISE build, patch, and pilot NAS from ISE. It writes `.env`, the ANC contract at
+#### Confirm the Wi-Fi controllers
+
+**Check the addresses before confirming.** The active session list can include wired networks. Select
+only the RADIUS NAS addresses for the intended Wi-Fi networks. These addresses limit both accounting
+imports and the devices eligible for ANC assignment.
+
+| Situation | What to enter |
+| --- | --- |
+| One controller detected | Enter `yes` after verifying the address. |
+| Several addresses detected | Enter the numbers of the intended controllers, for example `1,3`. |
+| You want to find the controller for a particular device | Enter `pilot`, type its exact active RADIUS username, then confirm or select from the filtered list. |
+| An address is missing or no sessions are active | Enter `manual`, then the full list of Wi-Fi NAS IPs separated by commas. |
+| You want to select controllers later | Enter `later`. Run `make setup-ise` again when ready. |
+
+If you defer, setup saves the connection details and credentials and continues with database and admin
+setup. Accounting and enforcement stay in mock mode. The collector stays off and live activation is blocked
+until you finish NAS selection. Resume setup before continuing to step 4.
+
+After confirmation, setup saves the detected ISE build and patch with your selected NAS addresses.
+It preserves the saved selection on subsequent runs. It writes `.env`, the ANC contract at
 `data/ise-anc.json`, and the capture at `data/rsyslog/ise-raw.jsonl`. It saves the API credentials privately
 and starts PostgreSQL and the collector. The initial configuration uses mock enforcement.
 
@@ -106,7 +126,7 @@ use `env ISE_ANC_REQUEST_FORMAT=ers-anc-endpoint make setup-ise`.
 
 1. In ISE, open **Administration → System → Logging → Remote Logging Targets**. Add the middleware PC address printed by setup as a TCP target on port **5515**.
 2. Under **Logging Categories**, send **RADIUS Accounting** to that target. Permit traffic on TCP 5515 from the ISE nodes that send the records.
-3. On the NAS, enable periodic RADIUS Interim-Updates. Generate traffic on the pilot device and check that the capture count increases as ISE sends accounting records.
+3. On the NAS, enable periodic RADIUS Interim-Updates. Connect a pilot device for the accounting test. Generate traffic and check that the capture count increases as ISE sends accounting records.
 
    ```sh
    wc -l data/rsyslog/ise-raw.jsonl
@@ -146,8 +166,13 @@ Press Ctrl+C in the `make dev` terminal, then run the following from the same ch
 make ise-live && make dev
 ```
 
-Enter the active pilot username. Preflight uses read-only requests to verify the appliance, ANC inventory,
-and pilot session. The command saves live mode after preflight passes.
+Review the displayed NAS addresses. Press Enter for API checks alone, or enter an active pilot username
+to also check session ownership and existing assignments for that account. Preflight reads the ISE
+version, compatible ANC policies, MnT active session list and ANC endpoint assignments. The API checks
+can pass with zero active sessions. They cannot verify a particular device or its bandwidth.
+
+**A successful `make ise-live` saves live mode even if you skip the pilot.** For a read-only check
+that leaves enforcement unchanged, use `.venv/bin/python -m bandwidth.cli ise-preflight` instead.
 
 Generate pilot traffic and verify the assignment at the quota threshold, including a new device joining
 the same account and policy removal at reset. After verifying the pilot, select **Use as default** in the
@@ -168,7 +193,7 @@ sudo systemctl start docker && make dev
 | --- | --- |
 | ISE connection failure | Verify the HTTPS hostname, optional direct IP, and trusted PEM. |
 | ISE returns HTTP 401 or 403 | Confirm the API credentials and ERS or MnT access for the step that failed. |
-| Setup finds no active pilot NAS | Reconnect the pilot device and confirm the exact username and active session in ISE. |
+| Setup finds no NAS addresses | Enter `manual` with the correct Wi-Fi controller IPs or choose `later` and rerun setup with an active device. |
 | The capture file stays empty | Check the ISE logging target, the RADIUS Accounting category, TCP 5515, and NAS Interim-Updates. |
 | Capture grows but the pilot stays missing | Check **Overview → Accounting input** for errors or out-of-scope records. |
 | Preflight finds an existing assignment | Clear the manual ANC assignment from the pilot device in ISE and rerun preflight. |
@@ -217,7 +242,8 @@ uv run --locked --python 3.12 python -m bandwidth.cli ise-preflight --username '
 ```
 
 Preflight uses GET requests to check the policy definitions, the ANC inventory, and the pilot's active MACs
-on configured NAS addresses. Clear any manual pilot assignment before running it.
+on configured NAS addresses. Clear any manual pilot assignment before running it. Omit `--username` and
+its value to check ANC and MnT API access without an active pilot device.
 
 In **Policy library → New quota plan**, select an existing **ISE ANC policy**. The list is read from ISE.
 The quota plan stores the selected name, the allowance, and the reset schedule. Use **Use as default** on

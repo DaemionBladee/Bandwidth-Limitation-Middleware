@@ -139,15 +139,20 @@ def main():
             raise SystemExit("Could not read the retained or replacement capture") from None
         print("Both Cisco ISE checkpoints now point to the start of the replacement capture.")
     else:
-        if not args.username or not args.username.strip():
-            parser.error("ise-preflight requires --username for an active pilot subscriber")
+        if args.username is not None and not args.username.strip():
+            parser.error("Enter a non-empty pilot username or omit --username for ANC API checks")
+        if args.username is None and settings().ise_live_adapter != CISCO_ISE_ANC:
+            parser.error("This ISE adapter requires --username for an active pilot subscriber")
         try:
             adapter = live_ise_adapter()
             adapter.preflight(args.username)
         except ISEError as exc:
             raise SystemExit(str(exc)) from None
         if adapter.name == CISCO_ISE_ANC:
-            print("ISE preflight passed: ANC policies, inventory and active pilot MACs read successfully")
+            if args.username is None:
+                print("ISE preflight passed. Read ANC policies, assignments and MnT sessions. Pilot checks skipped.")
+            else:
+                print("ISE preflight passed: ANC policies, inventory and active pilot MACs read successfully")
         else:
             print("ISE preflight passed: version and active pilot profile verified with GET requests")
 
